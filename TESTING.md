@@ -13,43 +13,31 @@ Thank you for trying it. This page covers what you need, how to build it, what t
   distributions and AMD / Intel cards are untested, and reports from them are especially welcome.
 - About 10 GB of free disk space and the build tools listed in [README.md](README.md#setup).
 
-## Build
-
-1. Clone this repository.
-2. Put your disc dump in the folder as `Def Jam - Vendetta (USA).chd`, or as
-   `iso/Def Jam - Vendetta (USA).iso`.
-3. Run the setup script. On Bazzite or another image-based Fedora, run it inside the distrobox described in
-   the README; elsewhere, run it directly.
-
-   ```bash
-   bash setup_recomp.sh
-   ```
-
-   It extracts your disc, downloads PS2Recomp at a fixed revision, applies this project's fixes, translates the
-   game's program to C++ and compiles it. Expect a long compile: the translated game is several thousand files.
-4. Start the game from your normal desktop session (not from inside the distrobox):
-
-   ```bash
-   ./DefJamLauncher
-   ```
-
-[GUIDE.md](GUIDE.md) explains the launcher, the controls and the in-game settings panel (F1).
-
-## Shortcut: the ready-made program
-
-The release page has `defjam-vendetta-linux-x86_64.tar.gz`: the game program and launcher already built, with the
-full-speed step below already done. It was built on Fedora 43 and needs a system at least that new (Bazzite and
-Fedora 43 work; older distributions will report missing library versions, in which case build from source).
+## Install
 
 ```bash
-bash setup_recomp.sh disc                         # only extracts your disc
-tar -xzf defjam-vendetta-linux-x86_64.tar.gz      # run in this folder
-./DefJamLauncher
+git clone https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public.git
+cd Def-Jam-Vendetta-Remix-Public
+./install.sh "/path/to/Def Jam - Vendetta (USA).iso"
 ```
 
-You still need your own disc. The program contains no art, sound or video.
+Give it the path to your own disc dump (`.iso` or `.chd`). It then:
+
+1. extracts your disc into the folder;
+2. downloads the ready-made game program from the release page, if your system can run it. That program was
+   built on Fedora 43, so it needs a system at least that new (Bazzite and Fedora 43 work). On anything older,
+   or with `BUILD=1 ./install.sh ...`, it builds the game from source instead: a long compile, done inside a
+   distrobox it sets up on Bazzite / Fedora Atomic, and needing the packages listed in the README elsewhere;
+3. adds "Def Jam Vendetta" to your applications menu.
+
+Start the game from the menu or with `./DefJamLauncher`. It is safe to run the installer again; finished steps
+are skipped. [GUIDE.md](GUIDE.md) explains the launcher, the controls and the in-game settings panel (F1).
+
+You still need your own disc. The ready-made program contains no art, sound or video.
 
 ## Full speed: translate the graphics programs once
+
+This only applies if the game was built from source; the ready-made program already has it.
 
 The game runs small programs on the PS2's vector unit. Out of the box these are interpreted, which works but is
 slow. They can be translated to native code, but only from your own copy of the game, so it is a one-time step:

@@ -19,7 +19,8 @@ say()  { printf '\n==> %s\n' "$*"; }
 # ---------- 0. dependencies ----------
 say "Checking dependencies"
 missing=()
-for t in git cmake g++ python3; do need "$t" || missing+=("$t"); done
+REQ=(git cmake g++ python3); [[ "${1:-}" == disc ]] && REQ=(python3)   # extracting the disc needs only python3
+for t in "${REQ[@]}"; do need "$t" || missing+=("$t"); done
 if ((${#missing[@]})); then
   echo "Missing: ${missing[*]}"
   echo "Bazzite/Fedora Atomic: use a distrobox (fedora-toolbox) and the Fedora line below"

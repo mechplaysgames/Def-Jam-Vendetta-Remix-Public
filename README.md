@@ -8,6 +8,16 @@ to a native Linux executable with [PS2Recomp](https://github.com/ran-j/PS2Recomp
 > **No game data is included.** You need your own legally dumped copy of the disc.
 > `.gitignore` excludes the CHD/ISO, extracted files, and the game executable.
 
+## Install
+```bash
+git clone https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public.git
+cd Def-Jam-Vendetta-Remix-Public
+./install.sh "/path/to/Def Jam - Vendetta (USA).iso"
+```
+`install.sh` extracts your disc, installs the ready-made program from the release page when your system can run
+it (otherwise it builds from source, inside a distrobox on Bazzite / Fedora Atomic), and adds a menu shortcut.
+A `.chd` dump works too. [TESTING.md](TESTING.md) has the details and what to report.
+
 ## Expected input
 Place your dump in the repo root as `Def Jam - Vendetta (USA).chd` (or the ISO at `iso/Def Jam - Vendetta (USA).iso`).
 
