@@ -1,0 +1,115 @@
+# Testing guide
+
+This is an early test build of Def Jam Vendetta (PS2, USA, SLUS-20639) recompiled to run natively on Linux.
+Thank you for trying it. This page covers what you need, how to build it, what to look at and how to report.
+
+**No game data is included.** You need your own copy of the game disc. Nothing here works without it.
+
+## What you need
+
+- Your own dump of the USA disc, **SLUS-20639**, as a `.chd` or `.iso`.
+  ISO SHA-1: `410e9e2dd1c31a8a952d94dd9b26c6d44e00f7eb` (2,216,034,304 bytes). Other regions will not work.
+- 64-bit Linux and a graphics card with OpenGL 4.5. Developed on Bazzite with an NVIDIA card; other
+  distributions and AMD / Intel cards are untested, and reports from them are especially welcome.
+- About 10 GB of free disk space and the build tools listed in [README.md](README.md#setup).
+
+## Build
+
+1. Clone this repository.
+2. Put your disc dump in the folder as `Def Jam - Vendetta (USA).chd`, or as
+   `iso/Def Jam - Vendetta (USA).iso`.
+3. Run the setup script. On Bazzite or another image-based Fedora, run it inside the distrobox described in
+   the README; elsewhere, run it directly.
+
+   ```bash
+   bash setup_recomp.sh
+   ```
+
+   It extracts your disc, downloads PS2Recomp at a fixed revision, applies this project's fixes, translates the
+   game's program to C++ and compiles it. Expect a long compile: the translated game is several thousand files.
+4. Start the game from your normal desktop session (not from inside the distrobox):
+
+   ```bash
+   ./DefJamLauncher
+   ```
+
+[GUIDE.md](GUIDE.md) explains the launcher, the controls and the in-game settings panel (F1).
+
+## Shortcut: the ready-made program
+
+The release page has `defjam-vendetta-linux-x86_64.tar.gz`: the game program and launcher already built, with the
+full-speed step below already done. It was built on Fedora 43 and needs a system at least that new (Bazzite and
+Fedora 43 work; older distributions will report missing library versions, in which case build from source).
+
+```bash
+bash setup_recomp.sh disc                         # only extracts your disc
+tar -xzf defjam-vendetta-linux-x86_64.tar.gz      # run in this folder
+./DefJamLauncher
+```
+
+You still need your own disc. The program contains no art, sound or video.
+
+## Full speed: translate the graphics programs once
+
+The game runs small programs on the PS2's vector unit. Out of the box these are interpreted, which works but is
+slow. They can be translated to native code, but only from your own copy of the game, so it is a one-time step:
+
+```bash
+PS2X_VU1_DUMP=1 ./run_game.sh     # play a fight on each stage you can pick, visit the menus, then quit
+./rebuild_game.sh                 # inside the distrobox on Bazzite; picks up vu1_dump/ and rebuilds
+```
+
+Before this step, expect slowdown in fights. After it, fights should hold 60.
+
+## Optional extras: sharper movies and textures
+
+The game plays fine without these. They are made on your own PC from your own disc, because the game's art and
+video cannot be shared. One command does it:
+
+```bash
+tools/make_extras.sh
+```
+
+Run it from your normal desktop session, since it uses the graphics card. It downloads two free upscaling tools
+(Real-ESRGAN and RIFE, about 550 MB), then:
+
+- **Movies:** re-makes all 93 movies at four times the detail and makes 60 fps versions. No playing needed.
+  This is the long part: several hours even on a fast card, and about 12 GB of disk. Leave it overnight.
+- **Hi-res text and textures:** upscales whatever the game has drawn while Capture was on. Before running the
+  command, open the launcher's Extras page, set Capture to "Next run only", then visit the menus and play a fight
+  with each fighter you want sharper. Without a capture this part is skipped.
+- **Xbox and Switch button prompts:** made from the captured menu images.
+
+It is safe to stop with Ctrl+C and run again; finished work is kept. `tools/make_extras.sh movies` or
+`tools/make_extras.sh textures` runs one part. Afterwards the launcher's Extras page shows what was found, with
+a switch for each.
+
+## What to test
+
+- Does it build, and does it start? If not, that is the most useful report of all.
+- Menus, Battle mode fights on each stage, Survival, the tutorial movies.
+- Story mode, saving and loading, and two players. These are barely tested.
+- Controllers other than PlayStation-style and 8BitDo pads.
+- Resolution steps, widescreen and 4:3, fullscreen and windowed.
+- Sound: music, effects, crowd, movie audio.
+
+## Known issues
+
+- The fight crowd and the pre-fight DJ scene animate too fast.
+- Fight audio can crackle when many sounds play at once.
+- The top resolution step ("4K + smoothest") drops below full speed on the Da Bridge stage.
+- The in-game settings panel does not pause the game.
+- The game once closed by itself during a fight; the cause is not found. If it happens to you, please send
+  `crash.log`.
+
+## Reporting
+
+Open an issue on this repository and include:
+
+- your distribution, graphics card and driver version;
+- what you did and what happened, with a screenshot if it is a picture problem;
+- `run.log` from the game folder (it is replaced on every start, so copy it right away);
+- `crash.log` if there is one;
+- for build problems, `build_recomp.log`, `project/recomp.log` or `build_game.log`, whichever the script named.
+
+Please do not attach or link game files, disc images, or the built game program.

@@ -1,0 +1,454 @@
+// >>> in-game settings menu (tools/menu/ingame_menu.inc, added by ingamemenu_patch.py)
+// F1 or L3+R3 opens a settings panel over the game. Sharpening, the sound-effect filter and fullscreen change at
+// once; resolution, aspect and the hi-res image / movie switches are written to launcher.cfg and take effect
+// after a restart, which the panel can do itself (it starts the same program again with the new settings).
+// While the panel is open the game receives no pad or keyboard input; the game itself keeps running.
+#include <cmath>
+#include <map>
+#include <string>
+#include <vector>
+extern std::atomic<int> g_ps2xSpu2Gauss;              // iop_spu2.cpp (-1: not read yet)
+void ps2xGpuSetTexSharp(uint32_t mode, uint32_t cap); // gs_gpu_renderer.cpp
+bool ps2xReadGlfwGamepad(uint16_t &pressedMask, float &lx, float &ly, float &rx, float &ry); // Pad.cpp
+
+namespace
+{
+    const char *kPs2xMenuAspectNames[] = {"4:3", "16:9 widescreen", "Native pixels"};
+    const char *kPs2xMenuAspectEnv[] = {"4:3", "16:9", "native"};
+    const char *kPs2xMenuSharpNames[] = {"Off", "Light", "Medium", "Strong", "Max"};
+    const char *kPs2xMenuSharpEnv[] = {"0", "1 16", "1 24", "2 24", "2 0"};
+    const char *kPs2xMenuPromptNames[] = {"PlayStation", "Xbox", "Switch"};
+    const char *kPs2xMenuPromptEnv[] = {"", "xbox", "switch"};
+    const int kPs2xMenuScales[] = {1, 2, 3, 4, 5, 6, 8, 10, 12};
+
+    // Resolution row: each step named by the screen it fully covers. The game is drawn at 512 x 448 times the
+    // scale and then fitted to the window, so 5x (2560 x 2240) holds every pixel of a 2560 x 1440 screen and
+    // 8x (4096 x 3584) every pixel of 3840 x 2160; 10x and 12x draw more than a 4K screen shows, which smooths edges.
+    const char *ps2xMenuScaleName(int scale)
+    {
+        switch (scale)
+        {
+        case 1: return "PS2 original  (512 x 448)";
+        case 2: return "1024 x 896";
+        case 3: return "720p  (1280 x 720)";
+        case 4: return "1080p  (1920 x 1080)";
+        case 5: return "2K  (2560 x 1440)";
+        case 6: return "3072 x 2688";
+        case 8: return "4K  (3840 x 2160)";
+        case 10: return "4K + smoother edges";
+        case 12: return "4K + smoothest  (may slow down)";
+        default: return "?";
+        }
+    }
+
+    enum Ps2xMenuItem { MiResume, MiDisplay, MiSharpen, MiSfx, MiResolution, MiAspect, MiHdTex, MiHdMovies, MiSmooth, MiPrompts, MiRestart, MiQuit, MiCount };
+
+    struct Ps2xMenuValues
+    {
+        int scale = 10, aspect = 1, texhd = 1, moviehd = 1, movie60 = 1, prompts = 0;
+        bool operator!=(const Ps2xMenuValues &o) const
+        {
+            return scale != o.scale || aspect != o.aspect || texhd != o.texhd || moviehd != o.moviehd || movie60 != o.movie60 || prompts != o.prompts;
+        }
+    };
+
+    struct Ps2xMenuState
+    {
+        bool loaded = false, open = false, quit = false, gpu = true;
+        bool confirm = false; // Restart / Quit need a second press
+        int selected = 0;
+        int sharp = 3, sfx = 0;
+        Ps2xMenuValues now, started; // `started`: what the running game was started with
+        double blockUntil = 0.0;
+        uint16_t lastPad = 0;
+        Font font{};
+        bool fontLoaded = false;
+        // PS2X_MENU_TEST="<seconds>:<keys>" opens the panel at that time and then feeds one key every 0.4 s
+        // (u d l r, a = accept, b = back), for automated checks.
+        double testAt = -1.0, testNext = 0.0;
+        std::string testKeys;
+        size_t testPos = 0;
+    };
+    Ps2xMenuState g_ps2xMenu;
+    std::atomic<bool> g_ps2xMenuBlock{false};
+
+    bool ps2xMenuEnvOff(const char *name)
+    {
+        const char *v = std::getenv(name);
+        return v != nullptr && v[0] == '0';
+    }
+
+    void ps2xMenuLoad()
+    {
+        Ps2xMenuState &m = g_ps2xMenu;
+        m.loaded = true;
+        const char *r = std::getenv("PS2X_RENDERER");
+        m.gpu = r != nullptr && std::string(r) == "gpu";
+        if (const char *v = std::getenv("PS2X_GPU_SCALE"))
+            m.now.scale = std::max(1, std::min(12, std::atoi(v)));
+        const char *a = std::getenv("PS2X_ASPECT");
+        m.now.aspect = 0;
+        if (a != nullptr && std::string(a) == "16:9") m.now.aspect = 1;
+        if (a != nullptr && std::string(a) == "native") m.now.aspect = 2;
+        m.sharp = 3;
+        if (const char *v = std::getenv("PS2X_GPU_TEXSHARP"))
+            for (int i = 0; i < 5; ++i)
+                if (std::string(v) == kPs2xMenuSharpEnv[i])
+                    m.sharp = i;
+        m.now.texhd = ps2xMenuEnvOff("PS2X_TEX_HD") ? 0 : 1;
+        m.now.moviehd = ps2xMenuEnvOff("PS2X_MOVIE_HD") ? 0 : 1;
+        m.now.movie60 = ps2xMenuEnvOff("PS2X_MOVIE_60") ? 0 : 1;
+        if (const char *pr = std::getenv("PS2X_PROMPTS"))
+            for (int i = 1; i < 3; ++i)
+                if (std::string(pr) == kPs2xMenuPromptEnv[i])
+                    m.now.prompts = i;
+        const char *g = std::getenv("PS2X_SPU2_INTERP");
+        m.sfx = (g != nullptr && (g[0] == 'g' || g[0] == 'G')) ? 1 : 0;
+        m.started = m.now;
+        if (const char *t = std::getenv("PS2X_MENU_TEST"))
+        {
+            m.testAt = std::atof(t);
+            if (const char *colon = std::strchr(t, ':'))
+                m.testKeys = colon + 1;
+        }
+    }
+
+    bool ps2xMenuFullscreen() { return IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE); }
+
+    // launcher.cfg is shared with the launcher: keep its other lines, replace ours.
+    void ps2xMenuSave()
+    {
+        const Ps2xMenuState &m = g_ps2xMenu;
+        std::vector<std::pair<std::string, std::string>> lines;
+        {
+            std::ifstream in("launcher.cfg");
+            std::string line;
+            while (std::getline(in, line))
+            {
+                const size_t eq = line.find('=');
+                if (eq != std::string::npos && eq > 0)
+                    lines.emplace_back(line.substr(0, eq), line.substr(eq + 1));
+            }
+        }
+        const auto set = [&lines](const char *key, int value)
+        {
+            for (auto &kv : lines)
+                if (kv.first == key)
+                {
+                    kv.second = std::to_string(value);
+                    return;
+                }
+            lines.emplace_back(key, std::to_string(value));
+        };
+        set("scale", m.now.scale);
+        set("fullscreen", ps2xMenuFullscreen() ? 1 : 0);
+        set("aspect", m.now.aspect);
+        set("sharp", m.sharp);
+        set("texhd", m.now.texhd);
+        set("moviehd", m.now.moviehd);
+        set("movie60", m.now.movie60);
+        set("sfxgauss", m.sfx);
+        set("prompts", m.now.prompts);
+        std::ofstream out("launcher.cfg", std::ios::trunc);
+        for (const auto &kv : lines)
+            out << kv.first << '=' << kv.second << '\n';
+    }
+
+    // Start the same program again with the chosen settings (unsaved game progress is lost).
+    [[noreturn]] void ps2xMenuRestart()
+    {
+        const Ps2xMenuState &m = g_ps2xMenu;
+        setenv("PS2X_GPU_SCALE", std::to_string(m.now.scale).c_str(), 1);
+        setenv("PS2X_ASPECT", kPs2xMenuAspectEnv[m.now.aspect], 1);
+        if (m.now.aspect == 1) setenv("PS2X_WIDESCREEN", "1", 1); else unsetenv("PS2X_WIDESCREEN");
+        setenv("PS2X_GPU_TEXSHARP", kPs2xMenuSharpEnv[m.sharp], 1);
+        if (m.now.texhd) unsetenv("PS2X_TEX_HD"); else setenv("PS2X_TEX_HD", "0", 1);
+        if (m.now.moviehd) unsetenv("PS2X_MOVIE_HD"); else setenv("PS2X_MOVIE_HD", "0", 1);
+        if (m.now.movie60) unsetenv("PS2X_MOVIE_60"); else setenv("PS2X_MOVIE_60", "0", 1);
+        if (m.sfx) setenv("PS2X_SPU2_INTERP", "gauss", 1); else unsetenv("PS2X_SPU2_INTERP");
+        if (m.now.prompts) setenv("PS2X_PROMPTS", kPs2xMenuPromptEnv[m.now.prompts], 1); else unsetenv("PS2X_PROMPTS");
+        if (ps2xMenuFullscreen()) setenv("PS2X_FULLSCREEN", "1", 1); else unsetenv("PS2X_FULLSCREEN");
+        unsetenv("PS2X_MENU_TEST");
+        unsetenv("PS2X_TEX_DUMP"); // capture is for one run only
+        std::vector<std::string> args;
+        {
+            std::ifstream in("/proc/self/cmdline", std::ios::binary);
+            std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            size_t at = 0;
+            while (at < all.size())
+            {
+                const size_t end = all.find('\0', at);
+                args.push_back(all.substr(at, end == std::string::npos ? std::string::npos : end - at));
+                if (end == std::string::npos)
+                    break;
+                at = end + 1;
+            }
+        }
+        std::vector<char *> argv;
+        for (std::string &a : args)
+            argv.push_back(a.data());
+        argv.push_back(nullptr);
+        std::fprintf(stderr, "[menu] restarting with the new settings\n");
+        std::fflush(nullptr);
+        if (!args.empty())
+            execv("/proc/self/exe", argv.data());
+        std::perror("[menu] restart failed");
+        std::_Exit(1);
+    }
+
+    void ps2xMenuText(const char *s, float x, float y, float size, Color color)
+    {
+        DrawTextEx(g_ps2xMenu.font, s, Vector2{x, y}, size, size * 0.04f, color);
+    }
+
+    float ps2xMenuTextWidth(const char *s, float size)
+    {
+        return MeasureTextEx(g_ps2xMenu.font, s, size, size * 0.04f).x;
+    }
+
+    void ps2xMenuSlab(float x, float y, float w, float h, float skew, Color top, Color bottom)
+    {
+        const Vector2 a{x + skew, y}, b{x + w + skew, y}, c{x + w, y + h}, d{x, y + h};
+        DrawTriangle(a, d, c, bottom);
+        DrawTriangle(a, c, b, top);
+    }
+
+    void ps2xMenuLoadFont(int size)
+    {
+        Ps2xMenuState &m = g_ps2xMenu;
+        m.fontLoaded = true;
+        m.font = GetFontDefault();
+        static const char *kFonts[] = {
+            "/usr/share/fonts/google-noto/NotoSans-Black.ttf",
+            "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
+            "/usr/share/fonts/open-sans/OpenSans-ExtraBold.ttf",
+            "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        };
+        for (const char *path : kFonts)
+            if (FileExists(path))
+            {
+                Font f = LoadFontEx(path, size, nullptr, 0);
+                if (f.texture.id != 0)
+                {
+                    SetTextureFilter(f.texture, TEXTURE_FILTER_BILINEAR);
+                    m.font = f;
+                    return;
+                }
+            }
+    }
+}
+
+bool ps2xMenuBlocksInput() { return g_ps2xMenuBlock.load(std::memory_order_relaxed); }
+bool ps2xMenuQuitRequested() { return g_ps2xMenu.quit; }
+
+// Main thread, once per displayed frame, before drawing.
+void ps2xMenuUpdate()
+{
+    Ps2xMenuState &m = g_ps2xMenu;
+    if (!m.loaded)
+        ps2xMenuLoad();
+    const double t = GetTime();
+
+    uint16_t pad = 0;
+    float lx = 0.f, ly = 0.f, rx = 0.f, ry = 0.f;
+    if (!ps2xReadGlfwGamepad(pad, lx, ly, rx, ry))
+        pad = 0;
+    const uint16_t pressed = static_cast<uint16_t>(pad & ~m.lastPad);
+    m.lastPad = pad;
+
+    char testKey = 0;
+    bool toggle = IsKeyPressed(KEY_F1) || ((pad & 0x0006u) == 0x0006u && (pressed & 0x0006u) != 0u); // L3 + R3
+    if (m.testAt >= 0.0 && t >= m.testAt)
+    {
+        if (!m.open && m.testPos == 0 && m.testNext == 0.0)
+        {
+            toggle = true;
+            m.testNext = t + 0.4;
+        }
+        else if (m.open && m.testPos < m.testKeys.size() && t >= m.testNext)
+        {
+            testKey = m.testKeys[m.testPos++];
+            m.testNext = t + 0.4;
+        }
+    }
+
+    if (toggle)
+    {
+        m.open = !m.open;
+        m.confirm = false;
+        if (m.open)
+            m.selected = 0;
+        else
+            m.blockUntil = t + 0.35; // the press that closed the panel must not reach the game
+    }
+    else if (m.open)
+    {
+        int move = 0, change = 0;
+        bool accept = false, back = false;
+        if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S) || (pressed & 0x0040u) || testKey == 'd') move = 1;
+        if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W) || (pressed & 0x0010u) || testKey == 'u') move = -1;
+        if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D) || (pressed & 0x0020u) || testKey == 'r') change = 1;
+        if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A) || (pressed & 0x0080u) || testKey == 'l') change = -1;
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_X) || (pressed & 0x4000u) || testKey == 'a') accept = true;
+        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressed(KEY_C) || (pressed & 0x2000u) || testKey == 'b') back = true;
+
+        if (move != 0)
+        {
+            m.selected = (m.selected + move + MiCount) % MiCount;
+            m.confirm = false;
+        }
+        const bool action = m.selected == MiResume || m.selected == MiRestart || m.selected == MiQuit;
+        if (action)
+            change = 0;
+        else if (accept && change == 0)
+            change = 1;
+        if (change != 0)
+        {
+            switch (m.selected)
+            {
+            case MiDisplay:
+                ToggleBorderlessWindowed();
+                ClearWindowState(FLAG_WINDOW_TOPMOST);
+                break;
+            case MiSharpen:
+                if (m.gpu)
+                {
+                    m.sharp = (m.sharp + change + 5) % 5;
+                    unsigned mode = 2u, cap = 24u;
+                    std::sscanf(kPs2xMenuSharpEnv[m.sharp], "%u %u", &mode, &cap);
+                    ps2xGpuSetTexSharp(mode, cap);
+                }
+                break;
+            case MiSfx:
+                m.sfx ^= 1;
+                g_ps2xSpu2Gauss.store(m.sfx, std::memory_order_relaxed);
+                break;
+            case MiResolution:
+                if (m.gpu)
+                {
+                    int at = 7;
+                    for (int k = 0; k < 9; ++k)
+                        if (kPs2xMenuScales[k] == m.now.scale)
+                            at = k;
+                    m.now.scale = kPs2xMenuScales[(at + change + 9) % 9];
+                }
+                break;
+            case MiAspect: m.now.aspect = (m.now.aspect + change + 3) % 3; break;
+            case MiHdTex: if (m.gpu) m.now.texhd ^= 1; break;
+            case MiHdMovies: m.now.moviehd ^= 1; break;
+            case MiSmooth: m.now.movie60 ^= 1; break;
+            case MiPrompts: if (m.gpu) m.now.prompts = (m.now.prompts + change + 3) % 3; break;
+            default: break;
+            }
+            ps2xMenuSave();
+        }
+        if (accept && action)
+        {
+            if (m.selected == MiResume)
+                back = true;
+            else if (!m.confirm)
+                m.confirm = true;
+            else if (m.selected == MiRestart)
+            {
+                ps2xMenuSave();
+                ps2xMenuRestart();
+            }
+            else
+                m.quit = true;
+        }
+        if (back)
+        {
+            m.open = false;
+            m.confirm = false;
+            m.blockUntil = t + 0.35;
+        }
+    }
+    g_ps2xMenuBlock.store(m.open || t < m.blockUntil, std::memory_order_relaxed);
+}
+
+// Main thread, inside BeginDrawing / EndDrawing, after the game picture.
+void ps2xMenuDraw()
+{
+    Ps2xMenuState &m = g_ps2xMenu;
+    if (!m.open)
+        return;
+    const float sw = static_cast<float>(GetScreenWidth()), sh = static_cast<float>(GetScreenHeight());
+    const float u = std::max(0.4f, std::min(sw / 1920.0f, sh / 1080.0f));
+    if (!m.fontLoaded)
+        ps2xMenuLoadFont(std::max(24, std::min(128, static_cast<int>(56.0f * u))));
+    const double t = GetTime();
+    const bool pending = m.now != m.started;
+
+    DrawRectangle(0, 0, static_cast<int>(sw), static_cast<int>(sh), Color{0, 0, 0, 185});
+    const float rowW = 980.0f * u, rowH = 62.0f * u, rowX = (sw - rowW) * 0.5f;
+    const float blockH = MiCount * rowH + 190.0f * u;
+    const float top = (sh - blockH) * 0.5f;
+    const char *title = "SETTINGS";
+    ps2xMenuText(title, (sw - ps2xMenuTextWidth(title, 64.0f * u)) * 0.5f, top, 64.0f * u, Color{240, 200, 60, 255});
+    const float rowY0 = top + 96.0f * u;
+
+    char value[96];
+    for (int i = 0; i < MiCount; ++i)
+    {
+        const float y = rowY0 + i * rowH;
+        const bool on = i == m.selected;
+        const float pulse = on ? 0.5f + 0.5f * static_cast<float>(std::sin(t * 6.0)) : 0.0f;
+        if (on)
+            ps2xMenuSlab(rowX - 18.0f * u, y - 3.0f * u, rowW + 36.0f * u, rowH - 4.0f * u, 16.0f * u,
+                         Color{static_cast<unsigned char>(200 + 40 * pulse), 24, 30, 255}, Color{120, 8, 12, 255});
+        else
+            ps2xMenuSlab(rowX, y, rowW, rowH - 10.0f * u, 13.0f * u, Color{30, 30, 34, 215}, Color{12, 12, 14, 230});
+        const char *label = "";
+        value[0] = 0;
+        bool star = false;
+        switch (i)
+        {
+        case MiResume: label = "RESUME"; break;
+        case MiDisplay: label = "DISPLAY"; std::snprintf(value, sizeof(value), "%s", ps2xMenuFullscreen() ? "Fullscreen" : "Windowed"); break;
+        case MiSharpen: label = "SHARPENING"; std::snprintf(value, sizeof(value), "%s", m.gpu ? kPs2xMenuSharpNames[m.sharp] : "GPU only"); break;
+        case MiSfx: label = "SOUND EFFECT FILTER"; std::snprintf(value, sizeof(value), "%s", m.sfx ? "Console (softer)" : "Off (sharper)"); break;
+        case MiResolution:
+            label = "RESOLUTION";
+            star = m.now.scale != m.started.scale;
+            std::snprintf(value, sizeof(value), "%s", m.gpu ? ps2xMenuScaleName(m.now.scale) : "PS2 original  (software)");
+            break;
+        case MiAspect: label = "ASPECT"; star = m.now.aspect != m.started.aspect; std::snprintf(value, sizeof(value), "%s", kPs2xMenuAspectNames[m.now.aspect]); break;
+        case MiHdTex: label = "HI-RES IMAGES"; star = m.now.texhd != m.started.texhd; std::snprintf(value, sizeof(value), "%s", !m.gpu ? "GPU only" : (m.now.texhd ? "On" : "Off")); break;
+        case MiHdMovies: label = "HI-RES MOVIES"; star = m.now.moviehd != m.started.moviehd; std::snprintf(value, sizeof(value), "%s", m.now.moviehd ? "On" : "Off (original)"); break;
+        case MiSmooth: label = "60 FPS MOVIES"; star = m.now.movie60 != m.started.movie60; std::snprintf(value, sizeof(value), "%s", m.now.movie60 ? "On" : "Off (30 fps)"); break;
+        case MiPrompts: label = "BUTTON PROMPTS"; star = m.now.prompts != m.started.prompts; std::snprintf(value, sizeof(value), "%s", m.gpu ? kPs2xMenuPromptNames[m.now.prompts] : "GPU only"); break;
+        case MiRestart:
+            label = on && m.confirm ? "PRESS AGAIN TO RESTART  (unsaved progress is lost)" : (pending ? "RESTART GAME TO APPLY  *" : "RESTART GAME");
+            break;
+        case MiQuit: label = on && m.confirm ? "PRESS AGAIN TO QUIT  (unsaved progress is lost)" : "QUIT GAME"; break;
+        default: break;
+        }
+        if (star)
+            std::snprintf(value + std::strlen(value), sizeof(value) - std::strlen(value), "  *");
+        const Color fg = on ? Color{255, 255, 255, 255} : Color{215, 215, 220, 255};
+        const bool gold = !on && (i == MiResume || (i == MiRestart && pending));
+        ps2xMenuText(label, rowX + 34.0f * u, y + 9.0f * u, 32.0f * u, gold ? Color{240, 200, 60, 255} : fg);
+        if (value[0])
+        {
+            const float vs = 29.0f * u;
+            const float vw = ps2xMenuTextWidth(value, vs);
+            const float vx = rowX + rowW - 60.0f * u - vw;
+            ps2xMenuText(value, vx, y + 11.0f * u, vs, on ? Color{255, 230, 120, 255} : Color{200, 200, 205, 255});
+            if (on)
+            {
+                ps2xMenuText("<", vx - 30.0f * u, y + 9.0f * u, vs + 3.0f * u, WHITE);
+                ps2xMenuText(">", rowX + rowW - 44.0f * u, y + 9.0f * u, vs + 3.0f * u, WHITE);
+            }
+        }
+    }
+    const float fy = rowY0 + MiCount * rowH + 14.0f * u;
+    const char *help1 = "D-pad / arrows: choose and change     Cross / Enter: select     Circle / Backspace / F1: close";
+    const char *help2 = "*  takes effect after a restart.     The game keeps running behind this panel: pause it first.";
+    ps2xMenuText(help1, (sw - ps2xMenuTextWidth(help1, 22.0f * u)) * 0.5f, fy, 22.0f * u, Color{215, 215, 220, 235});
+    ps2xMenuText(help2, (sw - ps2xMenuTextWidth(help2, 20.0f * u)) * 0.5f, fy + 34.0f * u, 20.0f * u, Color{230, 220, 190, 220});
+}
+// <<< in-game settings menu

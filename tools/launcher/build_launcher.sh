@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Build the launcher (inside the ps2dev distrobox, after the game build has produced raylib).
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+B=tools/PS2Recomp/out/build/_deps
+g++ -O2 -std=c++17 -o DefJamLauncher tools/launcher/launcher.cpp -I "$B/raylib-src/src" \
+    "$B/raylib-build/raylib/libraylib.a" -lm -lpthread -lOpenGL -lGLX -lrt -ldl
+echo "==> built ./DefJamLauncher"
+# Smoke test: draw each launcher page once and save a picture (skipped when there is no display).
+# Inside the distrobox the window is opened on the host, which has the graphics driver.
+onhost() { if [[ -f /run/.containerenv ]] && command -v distrobox-host-exec >/dev/null; then distrobox-host-exec "$@"; else "$@"; fi; }
+onhost "$PWD/DefJamLauncher" --selftest launcher_preview.png > /dev/null 2>&1 && echo "==> preview: launcher_preview.png" || echo "==> preview skipped (no display)"
+onhost "$PWD/DefJamLauncher" --selftest launcher_preview_extras.png extras > /dev/null 2>&1 || true

@@ -1,0 +1,147 @@
+# Def Jam Vendetta on Linux: player's guide
+
+A plain guide to playing the game and using its add-ons. The developer notes are in `README.md`.
+
+Commands in this guide are typed in the normal Bazzite terminal, opened in the game folder.
+
+## Starting the game
+
+Double-click `DefJamLauncher` in the game folder (or run `./DefJamLauncher`). Pick your settings and choose
+**PLAY**. The launcher remembers your choices.
+
+| Launcher row | What it does | Good value |
+|---|---|---|
+| RES | How much detail the picture is drawn with, named by the screen it fills: 2K, 4K, and two steps above 4K that smooth the edges further. | 4K + smoother edges |
+| DISPLAY | Fullscreen or a window. | Fullscreen |
+| ASPECT | 16:9 fills a widescreen TV with a wider view of the ring. 4:3 is the original shape. | 16:9 widescreen |
+| SHARPEN | Crisper crowd, floor and clothing. | Strong |
+| RENDERER | GPU is the fast, sharp one. Software is the slow reference picture. | GPU |
+| EXTRAS | The add-on switches, described below. | |
+
+Whatever you pick, the picture is fitted to your screen, so a 4K screen always gets a 3840 x 2160 picture;
+the row sets how much detail goes into it. "2K" on a 4K screen is a 2K picture enlarged.
+
+The top step is labelled "may slow down" because it does: on the Da Bridge stage the game drops below full speed and the
+sound hiccups. "4K + smoother edges" holds full speed there.
+
+## Controls
+
+A controller works as on the console. On the keyboard:
+
+| Key | Button |
+|---|---|
+| Arrows or W A S D | D-pad |
+| X or Space | Cross |
+| C | Circle |
+| Z | Square |
+| V | Triangle |
+| Q / E | L1 / R1 |
+| Left Shift / Right Shift | L2 / R2 |
+| Enter | Start |
+| Tab | Select |
+| F11 | Fullscreen on or off |
+| F1 | Settings panel |
+
+## Changing settings while playing
+
+Press **F1**, or click both analog sticks in at once (**L3+R3**).
+
+- **Change at once:** Display, Sharpening, Sound effect filter.
+- **Change after a restart** (marked with `*` once changed): Resolution, Aspect, Hi-res images, Hi-res movies,
+  60 fps movies, Button prompts. Choose **Restart game to apply** and the game starts again with them.
+
+Two things to know:
+
+- The game does not pause behind the panel. Pause a fight first.
+- Restart and Quit lose anything you have not saved, so they ask for a second press.
+
+## The add-ons
+
+Each one has a switch on the launcher's Extras page, and each can be turned off without deleting anything.
+
+| Add-on | What you get | Lives in | Switch |
+|---|---|---|---|
+| Hi-res images | Sharper menu text, icons and fighter textures | `textures_hd/` | Hi-res images |
+| Hi-res movies | Every movie re-made at four times the detail | `movies_hd/` | Hi-res movies |
+| 60 fps movies | Smoother motion in those movies | `movies_hd/` (files with `.x2.` in the name) | 60 fps movies |
+| Sound effect filter | Sound effects blended the way the console did, slightly softer | built in | SFX filter |
+| Button prompts | Xbox or Switch button letters in the menus instead of PlayStation symbols | `textures_prompts/` | Buttons |
+| Unlock all | Every fighter, costume, stage and gallery picture available without earning them | built in | Unlock all |
+
+With a switch off, the game shows or plays the original from the disc (or, for 60 fps movies, the re-made movie
+at its original 30 fps).
+
+Unlock all lasts for the run and does not touch your memory card by itself. If you save a user record while it
+is on, that record keeps everything unlocked for good, so leave it off if you want to earn them in Story mode.
+
+Button prompts go by where a button sits on the pad, not by its letter: the bottom button always selects. So
+the bottom button shows as A on the Xbox set and as B on the Switch set. If the prompt pictures are ever lost,
+`python3 tools/prompts/make_prompts.py` makes them again from the hi-res images.
+
+## Making the extras from scratch
+
+`tools/make_extras.sh` downloads the two upscaling tools and makes everything in one go: the re-made movies, their
+60 fps versions, hi-res images from whatever has been captured, and the button prompts. The sections below are the
+individual steps it runs.
+
+## Giving more fighters hi-res textures
+
+Only fighters that have been captured and upscaled look sharper. To add more:
+
+1. In the launcher, open **Extras** and set **Capture** to "Next run only". Choose **PLAY**.
+2. Play one fight with each fighter you want. The game saves every image it draws into `textures_dump/`.
+   It runs a little slower while capturing. Quit when done; Capture switches itself off.
+3. Upscale what was captured. This uses the graphics card and can take a while:
+
+   ```
+   tools/textures/upscale_textures.sh
+   SET=3d tools/textures/upscale_textures.sh
+   ```
+
+   The first line does text and icons, the second does fighters, rings and crowd.
+
+   Each line runs three steps: split the images, upscale them, join them again. The first and last need the
+   ImageMagick program. If the terminal says it is missing, the steps can be run one at a time by adding
+   `prep`, `ai` or `merge` to the end of the line; only `ai` needs your graphics card, so the other two can
+   be run on any machine that has ImageMagick.
+4. Start the game. New images in `textures_hd/` are picked up automatically.
+
+If one upscaled image looks wrong, delete just that file from `textures_hd/` and the original comes back.
+
+## Re-making movies
+
+All 93 movies are already re-made and all have 60 fps versions, so you should not need these. They are safe to
+stop with Ctrl+C and start again; finished movies are skipped.
+
+```
+tools/movies/remake_all.sh     # re-make any movie not done yet
+tools/movies/smooth_all.sh     # make 60 fps versions of any movie without one
+```
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| Slow motion or sound hiccups | Lower RES one step. If it still happens, note the stage and what was on screen. |
+| A movie looks wrong | Turn off 60 fps movies first, then Hi-res movies, to find which version is at fault. |
+| Text or a texture looks wrong | Turn off Hi-res images to confirm, then delete that one file from `textures_hd/`. |
+| The game closes by itself | Keep the file `crash.log` that appears in the game folder. It says what happened. |
+| The launcher says "files missing" | The disc image in `iso/`, the folder `disc/`, or the game build is gone. |
+
+`run.log` in the game folder holds the messages from the last run.
+
+## What is in the game folder
+
+| Item | What it is | Safe to delete? |
+|---|---|---|
+| `iso/`, `disc/` | Your copy of the game disc | No, the game needs both |
+| `mc0/`, `mc1/` | Memory cards with your saves | No |
+| `movies_hd/` | Re-made movies | Only if you want the originals back for good |
+| `textures_hd/` | Hi-res images | Only if you want the originals back for good |
+| `textures_dump/` | Captured images, the input for upscaling | Yes, after upscaling |
+| `textures_hd_work/`, `textures_hd_work3d/` | Upscaling work files | Yes, but the next upscale redoes everything |
+| `tools/` | The game build and the upscaling programs | No |
+| `launcher_art/` | Your cover picture for the launcher | Your choice |
+| `launcher.cfg` | Your settings | Yes; settings return to the defaults |
+| `claude_ctl/` | Screenshots and control files for automated testing | Yes |
+| `run.log`, `crash.log` | Messages from the last run, and crash reports | Yes |

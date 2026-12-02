@@ -1,0 +1,49 @@
+# Game data - never commit (copyrighted; users supply their own disc)
+*.chd
+*.iso
+*.bin
+*.cue
+iso/
+disc/
+elf/
+SLUS_*
+# Build / generated
+tools/PS2Recomp/
+tools/chd2iso/ecc.so
+__pycache__/
+project/generated/*
+!project/generated/.gitkeep
+project/ghidra/*
+!project/ghidra/.gitkeep
+*.log
+
+# rebuild_game.sh scratch
+project/output.new/
+project/.config.run.toml
+project/.generated_files
+gs_capture.txt
+gs_vram.bin
+gs_vram_end.bin
+profile.txt
+vu1_dump/
+audio_spu2.wav
+audio_out.wav
+claude_ctl/
+DefJamLauncher
+launcher.cfg
+launcher_preview*.png
+*.desktop
+launcher_art/*
+!launcher_art/README.txt
+
+# Derived from the disc (re-made movies, dumped and upscaled textures) and third-party tools - never commit
+movies_hd/
+textures_dump/
+textures_hd/
+textures_prompts/
+textures_hd_work/
+textures_hd_work3d/
+tools/realesrgan/
+mc0*/
+mc1/
+crash.log
