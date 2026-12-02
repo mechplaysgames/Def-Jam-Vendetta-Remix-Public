@@ -1,0 +1,369 @@
+# Developer notes
+
+How the recompilation was done, what each fix does and why, and how to iterate on it. For playing and testing,
+see the [README](../README.md), [GUIDE.md](../GUIDE.md) and [TESTING.md](../TESTING.md).
+
+Statically recompiles **Def Jam Vendetta** (PS2, NTSC-U, SLUS-20639) to a native Linux executable with
+[PS2Recomp](https://github.com/ran-j/PS2Recomp). No game data is included; `.gitignore` excludes the CHD/ISO,
+extracted files, and the game executable.
+
+## Expected input
+Place your dump in the repo root as `Def Jam - Vendetta (USA).chd` (or the ISO at `iso/Def Jam - Vendetta (USA).iso`).
+
+| File | SHA-1 |
+|---|---|
+| ISO (2,216,034,304 bytes) | `410e9e2dd1c31a8a952d94dd9b26c6d44e00f7eb` |
+| `SLUS_206.39` (main ELF) | `c02b744d865e36199f644787f0e22ad885ac0e18` |
+
+## Setup
+```bash
+bash setup_recomp.sh
+```
+One script does everything: converts CHD → ISO (bundled decoder, no `chdman` needed), extracts the disc to
+`disc/`, copies the boot ELF to `elf/`, clones PS2Recomp at the pinned revision into `tools/PS2Recomp`, applies
+`patches/ps2recomp-djv.patch`, builds the recompiler, recompiles the game and builds it and the launcher
+(`rebuild_game.sh`). Then start `./DefJamLauncher`. [TESTING.md](../TESTING.md) has the step-by-step version,
+what to expect and how to report problems.
+Requires `git cmake g++ python3` (`ninja` optional), plus the runtime's X11/OpenGL/Wayland/audio and FFmpeg dev packages.
+
+**Bazzite / Fedora Atomic:** build inside a distrobox:
+```bash
+distrobox create --name ps2dev --image registry.fedoraproject.org/fedora-toolbox:latest
+distrobox enter ps2dev
+sudo dnf install -y cmake ninja-build gcc-c++ git python3 libX11-devel libXrandr-devel libXinerama-devel \
+  libXcursor-devel libXi-devel libXext-devel mesa-libGL-devel libxkbcommon-devel wayland-devel \
+  alsa-lib-devel pulseaudio-libs-devel ffmpeg-free-devel pkgconf-pkg-config
+```
+The script builds with `-march=x86-64-v2` (PS2Recomp only sets SIMD flags for MSVC). Use `PS2X_MARCH=native bash setup_recomp.sh` to match the AVX2 Windows build.
+
+## Tools
+- `tools/chd2iso/chd2iso.py` — CHD v5 (CD: cdlz/cdzl/cdfl) → ISO, verifies every hunk CRC. FLAC via system `libFLAC.so.8`.
+- `tools/chd2iso/isoextract.py` — pure-Python ISO9660 extractor.
+
+## ELF notes
+- Stripped, statically linked MIPS R5900 (eabi64), entry `0x00100008`
+- `.text` `0x00100000–0x0021F728` (~1.15 MB); `.bss` ~27.6 MB
+- `.vutext` @ `0x0021F730` + 25 `.DVP.overlay` sections → VU1 microcode
+- Sony SDK: libgraph, libpad, libmtap, libsd; C++ with exceptions
+- TCRF: debug Story Mode flag at `0x0016FF84`
+
+## Runtime patches
+`patches/ps2recomp-djv.patch` is every change this project makes to PS2Recomp (revision
+`ccc1655f4fe015b1615eb1a5d63e15acf6d69561`), as one diff; `setup_recomp.sh` applies it. The renderer
+(`tools/gpu/`) is copied in beside it. `tools/scripts/*_patch.py` are the individual fixes as they were written,
+kept as a record of what each one does and why; they were applied one by one to a working tree and do not rebuild
+a fresh checkout by themselves. The notes below describe them.
+
+- callback stack floor — crt0 calls `SetupThread(stack=-1, size=0x100000)`, so the 1 MB main stack at `0x1F00000–0x2000000`
+  covers the runtime's whole async-callback stack area → `EE invocation stack space exhausted` on boot.
+  The patch kept the bottom 256 KB of that range for callbacks; `stackfix_patch.py` replaces that with
+  stacks in kernel RAM (`0x40000–0x80000`), because the game does use that deep (fight start / victory
+  screen froze when a vblank handler overwrote a live frame of the main thread).
+- CD image — the game reads raw disc sectors (starting at the ISO9660 volume descriptor, LBN 0x10), but the
+  runtime never sets a CD image path. Adds a `PS2X_CD_IMAGE` environment variable (`run_game.sh` sets it).
+- Further fixes, by script name:
+  - `sema_patch.py` / `irq_patch.py` / `cdtrace_patch.py` — optional traces: `PS2X_SEMA_TRACE`, `PS2X_IRQ_TRACE`, `PS2X_CD_TRACE`.
+  - `ramdump_patch.py` — `PS2X_DUMP_RAM=/path/ram.bin` dumps EE RAM on exit.
+  - `cdcb_patch.py` — `sceCdCallback` was a no-op; the CD streaming worker (`0x1F02A8`) waits for it.
+  - `cddefer_patch.py` — host reads finish instantly, so the streaming worker finished whole jobs before
+    `sub_001B7530` stored the job's completion callback and `MEDIA_SYNC` slot → slot never cleared.
+    CD completion callbacks are now delayed like a real drive (`cddefer2_patch.py`: ~0.7 ms of EE time,
+    VBlank as fallback) so 1-sector audio streaming isn't throttled to one read per frame.
+
+## Status
+**Playable at full speed**: boots, plays the EA BIG logo and the intro cinematic, title screen, menus,
+character/stage select, and full Battle-mode matches at a locked 60 vblanks/s with the GPU renderer.
+Keyboard and gamepads (incl. 8BitDo) work.
+
+### Launcher, 4K and widescreen
+
+`./DefJamLauncher` (built by `rebuild_game.sh` from `tools/launcher/launcher.cpp`; raylib, original shapes-and-text
+artwork) picks resolution scale, windowed/fullscreen, aspect and renderer, remembers them in `launcher.cfg`, and
+starts the game. Defaults: GPU renderer at 10x (more than a 4K screen shows, shrunk to fit for smooth edges) and 16:9 widescreen; `run_game.sh`
+uses the same defaults. In game, F11 toggles borderless fullscreen (`PS2X_FULLSCREEN=1` starts in it).
+
+The launcher's "Extras" page has a switch for each add-on, with the number of files found: hi-res images
+(`textures_hd/`, off = `PS2X_TEX_HD=0`), hi-res movies (`movies_hd/`, off = `PS2X_MOVIE_HD=0`), 60 fps movies
+(off = `PS2X_MOVIE_60=0`, `moviehd4_patch.py`: an `.x2.` index entry is then played from the 30 fps file of the
+same name), "Capture game images" (`PS2X_TEX_DUMP=1` for the next run only; it is not stored) and the performance log.
+
+"Sound effect filter" (`PS2X_SPU2_INTERP=gauss`, `spu2gauss_patch.py`): SPU2 voices are blended from the four
+nearest samples with the console's 512-entry weight table (psx-spx, "SPU ADPCM Pitch") instead of a straight line
+between two. Only voice sounds (menu and fight effects) pass through it; streamed music and movie sound do not.
+Off by default.
+
+`PS2X_WIDESCREEN=1` (`widescreen_patch.py`, applied to the generated code by `rebuild_game.sh`) widens the 3D view
+using the two constants of the PCSX2 community widescreen patch for SLUS-20639; the 2D HUD is corrected by PS2X_HUD_SCALE (see below).
+
+Button prompts (`PS2X_PROMPTS=xbox|switch`, launcher Extras / in-game panel "Button prompts"): the game draws
+its prompts from three images (all-buttons atlas `128x128_be5e...`, menu bar `256x256_0e92...`, "tap any button"
+`128x64_c6a4...`). `tools/prompts/make_prompts.py` paints letter buttons over the PlayStation symbols in their
+hi-res versions and writes one set per style to `textures_prompts/<style>/` (ignored by git: they contain game
+art); the renderer loads that folder over `textures_hd` by content hash. Matched by position: Cross = bottom
+button (Xbox A, Switch B), Circle = right (B / A), Square = left (X / Y), Triangle = top (Y / X); L1 L2 R1 R2 =
+LB LT RB RT or L ZL R ZR; Select / Start = View / Menu or - / +.
+
+Unlock all (`PS2X_UNLOCK_ALL=1`, launcher Extras "Unlock all", `unlockall_patch.py`): the profile in use sits at
+0x243100 with one byte per fighter / costume from +0xFC, per stage from +0x138 and per gallery picture from +0x144
+(5 x 24). Four times a second the runtime sets the bytes the game's own index tables point at (0x27D610, 0x27D968,
+0x27DA08 for fighters; 0x27D908 / 0x27D938 for stages) and the gallery block. Checked: full roster with costumes
+and all stages on the select screens. The gallery needs a user record and was not checked. Nothing is written to the
+memory card by this, but a user record saved while it is on keeps the unlocks.
+
+In-game settings panel (`tools/menu/ingame_menu.inc`, `ingamemenu_patch.py`): F1, or L3+R3 on a pad, opens a
+panel over the game. Fullscreen, sharpening and the sound-effect filter change at once. Resolution, aspect and the
+hi-res image / movie switches are written to `launcher.cfg` (shared with the launcher), marked `*`, and take
+effect after a restart; "Restart game" starts the same program again with the chosen settings (unsaved progress
+is lost). The game gets no pad or keyboard input while the panel is open, but it is not paused.
+`PS2X_MENU_TEST=<seconds>:<keys>` opens the panel at that time and feeds keys (u d l r, a accept, b back) for checks.
+
+Box art: put your own cover as `launcher_art/cover.png` (or `.jpg`) and the launcher uses it as a slowly drifting
+full-window background with rising embers; without it the launcher keeps its plain look. The image is ignored by git.
+
+### Da Bridge sky (VU1 pipeline timing)
+
+The Da Bridge sky was drawn as diagonal streaks in both renderers. The translated VU1 code and the fast interpreter
+write results at once and never stall, and one microprogram (image `ae063ec5122699e0`, entry 0x60) depends on the
+real pipeline timing. `gen_vu1_aot.py` now marks such programs (`ACCURATE_IMAGES`) and `vu1accurate_patch.py` runs
+only those in the pipeline-accurate interpreter; the rest stay native (60 fps at 5x in a Da Bridge fight).
+`PS2X_VU1_ACCURATE=1` does it for every program (slow), `PS2X_VU1_FAST_ALL=1` ignores the list, and
+`claude_ctl/vu.txt` (`<bits> <hexmask>`) changes bits or flips single programs while the game runs.
+
+### Full vertical detail at high scale (`PS2X_GPU_YMUL`)
+
+The game draws 640x224 frames that the display line-doubles, so at 5x only 1120 of the 2240 output rows were real
+(and the doubling repeated sub-rows out of order, a sawtooth on slanted edges). The GPU renderer now scales surfaces
+twice as much vertically (`PS2X_GPU_YMUL`, default 2; 1 = square scaling), so every output row is rendered.
+Full-height frames (menus) average the extra rows. Frame-buffer video memory roughly doubles.
+
+### Sharper text and HUD (`PS2X_GPU_TEXSMOOTH`)
+
+Text and HUD art are small point-sampled textures; at 5x every font pixel was a 5-6 pixel block. For point-sampled
+textures that are magnified, the GPU renderer takes the dark and light levels from the 4x4 texels around the sample
+and, where the contrast is strong (letters, outlines), puts a one-pixel-wide edge at the half-way level of the
+bilinear surface: stair-steps become clean slanted edges. Weak contrast (portraits, gradients) stays bilinear.
+`PS2X_GPU_TEXSMOOTH=0` restores plain point sampling.
+
+### Movies: deblocking and a better upscale (`PS2X_GPU_DEBLOCK`, `PS2X_GPU_VIDEOFILTER`)
+
+The game copies each 640x448 movie frame straight into the frame buffer; every movie pixel used to become a flat
+block. Two steps now apply to such copied-in pictures (nothing drawn over them):
+
+- on upload, while a movie is playing: find the 8-pixel MPEG block grid and smooth small steps across it, smooth
+  the half-resolution colour planes, and run a small edge-preserving average on brightness
+  (`PS2X_GPU_DEBLOCK`: 0 off, 1 light, 2 default, 3 strong);
+- at presentation: Catmull-Rom reconstruction plus sharpening that stays inside the range of the surrounding
+  pixels (`PS2X_GPU_VIDEOFILTER`: strength in 1/16, default 8, 0 off).
+
+### Widescreen HUD (`PS2X_HUD_SCALE`)
+
+With `PS2X_WIDESCREEN` the 3D view is 16:9 but 2D art (HUD, menus, text) is laid out for 4:3 and was stretched
+by a third. The GPU renderer narrows 2D primitives by `PS2X_HUD_SCALE` (default 0.75 in widescreen, 1 = off).
+"2D" means drawn without a depth test, not perspective-textured, and narrower than 95% of the screen, so
+backgrounds and fades stay full width. Menus are narrowed about the screen centre. In a frame with a 3D scene,
+2D pieces in the lower part of the screen are narrowed about the left edge, the centre or the right edge,
+whichever third their middle is in, so the health bars stay at the screen edges and the timer stays centred.
+`claude_ctl/hud.txt` (`<scale> <mask>`) changes the scale and rule bits while the game runs.
+
+### Sharper enlarged textures: crowd, floor art (`PS2X_GPU_TEXSHARP`, launcher "Sharpening")
+
+Smoothly filtered textures that the game enlarges 2.5x or more (crowd, ring logo, clothing up close) were a wide
+blur at 5x. They now use the same contour as text: one brightness-plus-opacity value per texel decides where the
+edge is, strong edges are steepened, weak contrast stays bilinear, and the result blends the darkest and lightest
+texel colours so no colour fringes appear. `PS2X_GPU_TEXSHARP="<mode> <cap>"`: mode 0 off, 1 uses the 2x2 texels,
+2 the 4x4; cap is the largest steepening in 1/8 (0 = up to a one-pixel edge). The launcher's Sharpening option
+sets it: Off `0`, Light `1 16`, Medium `1 24`, Strong `2 24` (default), Max `2 0`.
+`claude_ctl/tex.txt` changes it while the game runs.
+
+### Exact-size output (`PS2X_GPU_EXACT`)
+
+The renderer used to hand the window a picture at the internal size, which the window then stretched to the
+screen with plain bilinear filtering, softening text even at 6x. The window now tells the renderer the size it
+will be shown at, the renderer area-filters its surface to exactly that size, and the window draws it 1:1.
+6x on a 3840-wide display is then pixel for pixel. `PS2X_GPU_EXACT=0` restores the old path.
+
+### Smoother edges: 8x, 10x and 12x (`PS2X_GPU_SCALE` up to 12)
+
+With the exact-size output, a scale above what the screen can show is supersampling: the renderer draws the
+larger surface and area-filters it down. A fight is only 512 PS2 pixels wide, so on a 3840-wide screen 6x is
+3072 columns (below the screen) and 12x is 6144 (1.6 samples per pixel); polygon edges that stair-step at 6x
+come out smooth. Measured on an RTX 4090 in a fight: 10x holds 59.4-60 fps (one 58.6 reading in 80 s), 12x
+59-60 with dips to 57-58; the renderer thread is at about 60% either way (about 36% at 6x). 10x is the default. The launcher's resolution row offers 8x, 10x and 12x after 6x. The row names each step by the screen it fully covers (5x = "2K (2560 x 1440)", 8x = "4K (3840 x 2160)", 10x = "4K + smoother edges"); the renderer only scales by whole numbers, so an exact 3840 x 2160 buffer is not possible, and the picture is fitted to the window size either way. 12x is labelled "may slow down": in a Da Bridge fight (fullscreen 4K, 16:9) it averaged 59.0 with 5-second stretches down to 53 and audio underruns, where 10x held 59.8-60.
+
+### Widescreen menus: bars to the screen edges, song box pinned
+
+Two more rules for 2D art in widescreen (bits 64 and 128 of the `PS2X_HUD_SCALE` rule mask, both on by default):
+
+- long pieces (160 px or more) in the top part of the picture that touched the left or right edge of the 4:3
+  layout, such as the menu title bars, are continued to the screen edge with their own edge column of texels instead of ending in mid-air;
+- the fight HUD is pinned to the screen edges from the first frame of a 3D scene whose upper left and right are
+  free of 2D art (a fight) until that 3D scene ends, so a pause menu over the fight leaves it in place; a results
+  screen over a 3D backdrop starts with text there and keeps its centred layout;
+- a wide box that starts at the left edge in the lower half of the screen (the "now playing" song box), its
+  drop shadow and its contents move as one piece to the left screen edge.
+
+### Re-made movies (`movies_hd/`, `PS2X_MOVIE_HD`)
+
+A movie can be replaced by an upscaled copy. The runtime fingerprints each movie as it starts (FNV-1a 64 of the
+first 262144 bytes fed to the MPEG decoder); if `movies_hd/index.txt` lists that fingerprint
+(`<fingerprint> <width> <height> <frames> <file>`), a worker thread decodes the listed H.264 file with libavcodec
+and the renderer shows its frame, chosen by the game's own picture counter, in place of the 640x448 one. Sound
+and timing stay the game's. `PS2X_MOVIE_HD=0` turns it off.
+
+Making one (needs ffmpeg and [Real-ESRGAN ncnn-vulkan](https://github.com/xinntao/Real-ESRGAN) unpacked in
+`tools/realesrgan/`):
+
+    python3 tools/movies/mpc_extract.py disc/INTRO.MPC out.m2v          # video stream, fingerprint, frame count
+    # unpack out.m2v to movies_hd/work/INTRO/in/%06d.png with ffmpeg
+    tools/movies/upscale_movie.sh INTRO                                 # 4x, on the graphics card
+    tools/movies/pack_movie.sh INTRO disc/INTRO.MPC                     # H.264 + index entry
+
+All 93 movies in one go (one at a time, working frames deleted as it goes, safe to stop and restart):
+
+    tools/movies/remake_all.sh            # or: tools/movies/remake_all.sh EABIG T01
+
+Some story cutscenes open with the same shot in all four hero versions, so their first 256 KiB, and with it
+their fingerprint, are equal. The stream hash is therefore carried on and looked up every 64 KiB
+(`moviehd2_patch.py`), and `tools/movies/index_refine.py` (run by `remake_all.sh`) adds index lines ending in
+`refine` for the points where such a group splits. Up to that point the movies are the same pictures; there the
+player moves to the right file, starting from the key picture before the current one.
+
+60 fps: `tools/movies/smooth_movie.sh INTRO` (or `smooth_all.sh` for every movie) runs [RIFE](https://github.com/nihui/rife-ncnn-vulkan) over a re-made
+movie to add one in-between picture per pair and writes `INTRO.x2.h264`. The game still steps its movie 30 times
+a second; for a file with `.x2.` in its name the player shows picture 2N on the first screen refresh of game
+picture N and 2N+1 on the second (`moviehd3_patch.py`). Checked on the intro: 16 consecutive screen refreshes
+are 16 different pictures with even motion. `PS2X_MOVIE_60=0` (launcher: Extras, 60 fps movies) goes back to 30 fps.
+
+`movies_hd/` is derived from the disc and is not part of this repository.
+
+### Hi-res text and icons (`textures_hd/`, `PS2X_TEX_DUMP`, `PS2X_TEX_HD`)
+
+2D textures (menu font, icons, button prompts, HUD text, portraits) can be replaced by larger versions.
+
+1. Run the game with `PS2X_TEX_DUMP=1` and visit the screens you care about. Every texture drawn is written once
+   to `textures_dump/2d/` (drawn without a depth test) or `textures_dump/3d/` as `<w>x<h>_<hash>.png`; the hash
+   is of the decoded pixels, so it does not depend on where the game put the texture in memory.
+2. `tools/textures/upscale_textures.sh` upscales `textures_dump/2d` 4x into `textures_hd/`. Colour and
+   transparency go through Real-ESRGAN separately (most text is plain white with the letter shapes only in the
+   transparency channel), each with an 8-pixel repeated-edge border that is cut off again, which stops the
+   upscaler drawing a line along letters that touch the edge of their image. The `prep` and `merge` steps need
+   ImageMagick; the `ai` step needs the graphics card.
+3. On the next start the renderer loads `textures_hd/*_<hash>.png` (2x to 8x the original size) and uses it
+   whenever a texture with that hash is drawn: smooth filtering, a 3x3 footprint average when drawn smaller
+   than its own size, and no reading across the texture's edge for textures the game samples unfiltered.
+
+Replacements are read from disk and uploaded to the graphics card once, and every texture with that content
+then points at the same upload: the game re-sends its textures constantly (a counting score re-sends every digit),
+and reading the PNG or uploading 16 times the data on each re-send cost up to 40% of game speed on the results
+screen and about 6% in a fight. A 2x, 4x or 8x replacement also carries half-size copies of itself down to the
+original size, and a texture drawn smaller than its own size is read from the two nearest copies, blended, so a
+fighter across the ring or a crowd member does not shimmer.
+
+3D textures (fighters, ring, crowd) work the same way: `SET=3d tools/textures/upscale_textures.sh` upscales
+`textures_dump/3d` with the general-purpose model (`realesrgan-x4plus`), which keeps skin and cloth from looking
+painted; 2D art uses the line-art model. Measured at 10x in a fight with 258 replacements (text, HUD, four
+fighters, the ring and about twenty crowd members): 60.0 fps, renderer thread at 32-38%.
+
+Only textures that were dumped and upscaled are replaced; everything else is drawn as before.
+`PS2X_TEX_HD=0` turns replacements off. `textures_dump/` and `textures_hd/` are derived from the disc and are
+not part of this repository.
+
+### Movie audio crackle: the MMI instruction PINTEH (`mmi_pinteh_patch.py`)
+
+Movies with 44.1 kHz sound (the intro, the story cutscenes) had a harsh fizz on top of the music. The game's
+mixer converts them to 48 kHz with a SIMD linear resampler (`sub_001E8088`) that pulls the four 16-bit fractions
+out of four 16.16 positions with `pinteh $x, $zero, $pos`. The runtime implemented PINTEH (interleave the *even*
+halfwords of rt and rs) as a plain high-half unpack, so two of every four output samples were not interpolated
+at all and the other two used a neighbour's fraction. PINTH had the same kind of mistake (unused by this game).
+Measured against the audio decoded from the disc file: 10 dB too much energy above 16 kHz before, none after,
+and the output now matches a clean linear resample (mean error 5 against 74 before, on a signal of about 1700).
+
+### Crash reports (`crash.log`, `crashlog_patch.py`)
+
+If the game dies on a fault (bad memory access, abort, ...) the runtime appends a report to `crash.log` next to
+`run.log`: the signal and address, the thread's name, the last guest function called and from where, a native
+backtrace and the executable's memory mappings. The addresses resolve with
+`addr2line -f -C -e tools/PS2Recomp/out/build/ps2xRuntime/ps2EntryRunner <address>...`. The default action still
+runs afterwards. `PS2X_CRASH_TEST=<seconds>` raises a deliberate fault to check the report.
+
+### Memory card: saves no longer "corrupt"
+
+`sceMcRename`'s second argument is the entry's new name, not a path. The stub resolved it from the card root, so the
+game's safe-save sequence (`user0N` -> `delete.dat`, `temporary.dat` -> `user0N`) moved the profile out of
+`BASLUS-20639GAMEDATA` and the next boot reported broken save data. `mcrename_patch.py` renames in place and logs
+open/rename/delete as `[MC]` lines. A card damaged by the old build: move `delete.dat` from the card root back to
+`BASLUS-20639GAMEDATA/user00` (and `tmpicon.sys` to `icon.sys`).
+
+### Timing and audio fixes (2026-11-30)
+
+- `cvtws_patch.py`: R5900 `cvt.w.s` truncates toward zero and saturates; the runtime rounded to nearest. Game code
+  doing `trunc(x + 0.5)` got double steps (the fight-intro crowd animated at 2x).
+- `idleslice_patch.py`: while every EE thread waits, the scheduler now advances in 0.25 ms slices instead of
+  sleeping to the next EE deadline, so IOP interrupts reach the EE on time. Before, the EE sound thread's
+  ~94 Hz tick arrived up to a frame late, AutoDMA music buffers were refilled late and chunks repeated
+  (crackle), and the in-fight crowd ran fast. `PS2X_IDLE_SLICE_US` tunes it (0 = old behaviour).
+- `iopsync_patch.py`: IOP time is locked to EE time (RPC handlers no longer push it ahead).
+- `spu2sweep_patch.py`: SPU2 voice volume sweeps ramp instead of jumping.
+
+Debug aids added the same day: scripted pad input (`claude_ctl/pad.txt`), screenshots (`PS2X_SHOTS`,
+`claude_ctl/shot.txt`), guest call profile (`claude_ctl/prof.txt`), RAM peek, EE timer read rates and
+`PS2X_T<n>_SCALE`. Further ad-hoc instrumentation from that session (function hooks and skips, RAM dumps,
+SPU2 stems, AutoDMA and SIF DMA traces, `PS2X_EE_CYCLE_SCALE`, `PS2X_IOP_CPI`) was edited in place and has no
+script yet; `patches/runtime-snapshot-2026-11-30.patch.gz` is the full `git diff` of the PS2Recomp tree
+(base ccc1655) with everything applied (generated game code excluded), as a reference.
+
+Known open issue: the EE sound thread (entry 0x1d6c20) once returned to pc=0 during a fight (saved ra lost).
+
+### GPU renderer (`PS2X_RENDERER=gpu`)
+OpenGL 4.5 GS renderer (`tools/gpu/`, wired in by `gpu_patch.py`). Surfaces hold raw GS pixel words
+(r32ui, scaled by `PS2X_GPU_SCALE=1..8`); every fragment runs the GS pixel pipeline (alpha test, DATE,
+depth test, blending, FBMSK, formats) inside a fragment-shader interlock, so results are exact and in
+primitive order (needs `GL_ARB/NV_fragment_shader_interlock`, e.g. NVIDIA). The GPU draws alone; the CPU
+backend still handles transfers, CLUT loads and readbacks, and GPU-drawn pages are written back to local
+memory only when something reads them (same-layout aliases are copied GPU-to-GPU). `PS2X_GPU_SHADOW=1`
+runs the CPU rasterizer too (F3 switches the shown picture); `PS2X_GPU_TRACE=1` logs surfaces, displays
+and write-back reasons. Fights: ~30% of the GS thread at 4x.
+
+### Performance work
+VU1 interpreter fast paths and ahead-of-time translation of the game's VU1 microcode (`tools/vu1aot`,
+verified against the interpreter), sampling profiler (`PS2X_PROFILE=1`), perf log (`PS2X_PERF_LOG=1`).
+
+Key fixes (scripts in `tools/scripts/`, applied by `apply_runtime_patches.sh`):
+- Boot/IO: callback stack floor (`patches/0001`), `PS2X_CD_IMAGE` (`0002`), `sceCdCallback` + delayed CD
+  completions (`cdcb`, `cddefer*`), memory card new-card result (`mcnewcard`).
+- Sound: EE<->IOP SIF command delivery for the EA SND driver (`iopcmd`, `sendcmd*`, `iopimport`).
+- Movies: `sceMpegCbNodata` callback run inline on the caller's thread (`mpeginline`; EA's player takes a
+  recursive mutex), `sceMpegGetPicture` mbcount clamp (`mpegclamp`), sequence_end feed ends the movie and
+  raises sceMpegIsEnd (`mpegend`); `sceMpegCreate` clears that end flag (`mpegcreate`) — every movie after
+  the EA logo (intro, credits, story cinematics) used to quit on its first frame.
+- Timing: COP0 Count ticks at the EE clock (`cop0count`; MFC0 Count read a frozen value before).
+- Graphics: GIF IMAGE transfers continue across PATH3 DMA packets (`path3carry`, striped movie) and across
+  VIF1 DIRECT commands (`vifdirect`, garbled small font); field-display auto mode (`fielddisplay*`);
+  4:3 presentation with 480-line NTSC crop (`aspect`, `PS2X_ASPECT=4:3|16:9|native`).
+- Input: single controller on port 0 (`padport`, `PS2X_PAD_PORTS=2` for two), 0x79 ID in pressure mode,
+  gamepads read via GLFW from any slot with XInput-layout auto-mapping (`glfwpad`, `PS2X_GAMEPAD_DB`).
+- UI: Runtime Debugger hidden by default (F1 toggles, `PS2X_DEBUGGER=1`).
+
+Debug aids: `PS2X_MPEG_TRACE`, `PS2X_PAD_TRACE`, `PS2X_CD_TRACE`, `PS2X_PERF_LOG`, `PS2X_SEMA_TRACE`,
+`PS2X_DUMP_RAM=path`, **F2** = GS capture (`gs_capture.txt` + `gs_vram.bin`), `PS2X_CALL_TRACE=1` (guest
+calls after a disc sector is read), `PS2X_AUDIO_DUMP=1` (SPU2 output and host output as WAV),
+`PS2X_SPU2_STATS=1` (mix clipping, voices, volumes), `PS2X_TIMER_TRACE=1` (EE timer setup), interrupt
+rates on the perf line, `PS2X_MOVIE_RATE_TEST=1` (diagnostic only).
+
+Known issues: story mode, saves and two players are untested. Fixed earlier: the crowd / DJ speed and the music and
+fight audio crackle (2026-11-30 timing and audio fixes; fight audio confirmed by ear 2026-12-02), and the fight HUD
+(`zte_patch.py`, TEST.ZTE=0 = no depth test).
+
+## Iterating
+- `project/config.toml` — working config: analyzer output + 1,633 pointer-reached entry points
+  (`tools/scripts/find_pointer_entries.py`) + manual stubs (e.g. `sceCdDiskReady@0x001FD8A8`).
+- `./rebuild_game.sh` (inside the distrobox) — recompile, sync generated code into the runtime, build.
+- `./run_game.sh` — launch on the host (needs the GPU driver); writes `run.log`.
+- `./test_gpu.sh [scale]` — rebuild in the distrobox, then run with the GPU renderer and perf log.
+
+## License
+Everything in this repository is licensed under the GNU GPL, version 3 ([LICENSE](../LICENSE)), the license of
+PS2Recomp, which `patches/ps2recomp-djv.patch` modifies. No game code, art, sound or video is included.
+
+Def Jam Vendetta is © Electronic Arts / AKI Corporation. This project is not affiliated with or endorsed by them.
+You need your own copy of the game disc (SLUS-20639).

@@ -11,7 +11,8 @@ Thank you for trying it. This page covers what you need, how to build it, what t
   ISO SHA-1: `410e9e2dd1c31a8a952d94dd9b26c6d44e00f7eb` (2,216,034,304 bytes). Other regions will not work.
 - 64-bit Linux and a graphics card with OpenGL 4.5. Developed on Bazzite with an NVIDIA card; other
   distributions and AMD / Intel cards are untested, and reports from them are especially welcome.
-- About 10 GB of free disk space and the build tools listed in [README.md](README.md#setup).
+- About 10 GB of free disk space. Building from source also needs the tools listed in
+  [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#setup).
 
 ## Install
 
@@ -27,7 +28,7 @@ Give it the path to your own disc dump (`.iso` or `.chd`). It then:
 2. downloads the ready-made game program from the release page, if your system can run it. That program was
    built on Fedora 43, so it needs a system at least that new (Bazzite and Fedora 43 work). On anything older,
    or with `BUILD=1 ./install.sh ...`, it builds the game from source instead: a long compile, done inside a
-   distrobox it sets up on Bazzite / Fedora Atomic, and needing the packages listed in the README elsewhere;
+   distrobox it sets up on Bazzite / Fedora Atomic, and needing the packages listed in docs/DEVELOPMENT.md elsewhere;
 3. adds "Def Jam Vendetta" to your applications menu.
 
 Start the game from the menu or with `./DefJamLauncher`. It is safe to run the installer again; finished steps
@@ -83,8 +84,6 @@ a switch for each.
 
 ## Known issues
 
-- Fight audio may crackle when many sounds play at once. This has not been re-checked since the last audio
-  fixes; please report it if you hear it.
 - The top resolution step ("4K + smoothest") drops below full speed on the Da Bridge stage.
 - The in-game settings panel does not pause the game.
 - The game once closed by itself during a fight; the cause is not found. If it happens to you, please send

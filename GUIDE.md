@@ -1,6 +1,6 @@
 # Def Jam Vendetta on Linux: player's guide
 
-A plain guide to playing the game and using its add-ons. The developer notes are in `README.md`.
+A plain guide to playing the game and using its add-ons. The developer notes are in `docs/DEVELOPMENT.md`.
 
 Commands in this guide are typed in the normal Bazzite terminal, opened in the game folder.
 

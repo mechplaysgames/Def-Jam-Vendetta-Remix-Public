@@ -87,7 +87,7 @@ if ! runs_here; then
     make_box
     in_box "bash setup_recomp.sh" || die "the build failed. See build_recomp.log, project/recomp.log or build_game.log."
   else
-    for t in git cmake g++ python3; do have "$t" || die "build tools are missing. Install the packages listed under Setup in README.md, then run this again."; done
+    for t in git cmake g++ python3; do have "$t" || die "build tools are missing. Install the packages listed under Setup in docs/DEVELOPMENT.md, then run this again."; done
     bash setup_recomp.sh || die "the build failed. See build_recomp.log, project/recomp.log or build_game.log."
   fi
   [[ -x "$GAME" && -x DefJamLauncher ]] || die "the build finished without producing the game program"
