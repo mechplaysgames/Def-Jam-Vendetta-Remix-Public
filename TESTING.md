@@ -83,8 +83,8 @@ a switch for each.
 
 ## Known issues
 
-- The fight crowd and the pre-fight DJ scene animate too fast.
-- Fight audio can crackle when many sounds play at once.
+- Fight audio may crackle when many sounds play at once. This has not been re-checked since the last audio
+  fixes; please report it if you hear it.
 - The top resolution step ("4K + smoothest") drops below full speed on the Da Bridge stage.
 - The in-game settings panel does not pause the game.
 - The game once closed by itself during a fight; the cause is not found. If it happens to you, please send

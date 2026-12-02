@@ -361,9 +361,9 @@ calls after a disc sector is read), `PS2X_AUDIO_DUMP=1` (SPU2 output and host ou
 `PS2X_SPU2_STATS=1` (mix clipping, voices, volumes), `PS2X_TIMER_TRACE=1` (EE timer setup), interrupt
 rates on the perf line, `PS2X_MOVIE_RATE_TEST=1` (diagnostic only).
 
-Known issues: the fight crowd (and the pre-fight DJ scene) animate too fast; fight audio clips (crackles)
-when the summed SPU2 voices exceed 16 bits. Story mode, saves and two players untested. Fight HUD fixed by
-`zte_patch.py` (TEST.ZTE=0 = no depth test).
+Known issues: fight audio may clip (crackle) when the summed SPU2 voices exceed 16 bits (not re-checked since the
+2026-11-30 timing and audio fixes, which fixed the crowd / DJ speed and the music crackle). Story mode, saves and
+two players untested. Fight HUD fixed by `zte_patch.py` (TEST.ZTE=0 = no depth test).
 
 ## Iterating
 - `project/config.toml` — working config: analyzer output + 1,633 pointer-reached entry points
