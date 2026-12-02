@@ -32,14 +32,37 @@ fi
 
 # ---------- 1. CHD -> ISO ----------
 mkdir -p "$ROOT/iso"
+ISO_BYTES=2216034304
+ISO_SHA1=410e9e2dd1c31a8a952d94dd9b26c6d44e00f7eb
+rm -f "$ISO.part"
+if [[ -f "$ISO" && ! -L "$ISO" && -e "$CHD" && "$(stat -c %s "$ISO")" != "$ISO_BYTES" ]]; then
+  say "Removing an incomplete ISO left by an earlier attempt"
+  rm -f "$ISO"
+fi
 if [[ ! -s "$ISO" ]]; then
-  say "Converting CHD to ISO (bundled tools/chd2iso, CRC-verified)"
-  [[ -f "$ROOT/tools/chd2iso/ecc.so" ]] || gcc -O2 -shared -fPIC -o "$ROOT/tools/chd2iso/ecc.so" "$ROOT/tools/chd2iso/ecc.c"
-  python3 "$ROOT/tools/chd2iso/chd2iso.py" "$CHD" "$ISO"
+  [[ -e "$CHD" ]] || { echo "No disc dump found. Expected '$CHD' or '$ISO'."; exit 1; }
+  say "Converting CHD to ISO (bundled tools/chd2iso; several minutes)"
+  VERIFY=()
+  if [[ ! -f "$ROOT/tools/chd2iso/ecc.so" ]]; then
+    # the per-part checksum test needs a small compiled helper; without a compiler the finished ISO is checked instead
+    if command -v gcc >/dev/null 2>&1; then gcc -O2 -shared -fPIC -o "$ROOT/tools/chd2iso/ecc.so" "$ROOT/tools/chd2iso/ecc.c"
+    else VERIFY=(--no-verify); fi
+  fi
+  python3 "$ROOT/tools/chd2iso/chd2iso.py" ${VERIFY[@]+"${VERIFY[@]}"} "$CHD" "$ISO"
 else
   say "ISO already present, skipping conversion"
 fi
-ls -lh "$ISO"
+ls -lhL "$ISO"
+if [[ "$(stat -L -c %s "$ISO")" != "$ISO_BYTES" ]]; then
+  echo "This is not the USA disc (SLUS-20639): the ISO should be exactly $ISO_BYTES bytes."
+  exit 1
+fi
+if [[ ! -f "$DISC/SYSTEM.CNF" ]]; then
+  say "Checking the ISO (SHA-1)"
+  GOT="$(sha1sum "$ISO" | cut -d' ' -f1)"
+  if [[ "$GOT" == "$ISO_SHA1" ]]; then echo "ISO matches the known USA disc"
+  else echo "Note: this ISO differs from the dump the project was developed with (SHA-1 $GOT). It may still work."; fi
+fi
 
 # ---------- 2. ISO -> files ----------
 if [[ ! -f "$DISC/SYSTEM.CNF" ]]; then

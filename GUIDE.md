@@ -6,6 +6,10 @@ Commands in this guide are typed in the normal Bazzite terminal, opened in the g
 
 ## Starting the game
 
+The first time, the launcher needs your disc. It searches the computer for the disc file and shows what it
+found; press Enter to use it, press O to choose a different file, or drag an `.iso` / `.chd` onto the window.
+Extracting takes a few minutes, and after that the first row reads PLAY.
+
 Double-click `DefJamLauncher` in the game folder (or run `./DefJamLauncher`). Pick your settings and choose
 **PLAY**. The launcher remembers your choices.
 
@@ -39,7 +43,7 @@ A controller works as on the console. On the keyboard:
 | Left Shift / Right Shift | L2 / R2 |
 | Enter | Start |
 | Tab | Select |
-| F11 | Fullscreen on or off |
+| F11, or double-click the mouse | Fullscreen on or off |
 | F1 | Settings panel |
 
 ## Changing settings while playing

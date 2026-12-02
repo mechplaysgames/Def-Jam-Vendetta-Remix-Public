@@ -3815,10 +3815,10 @@ index 8590f14..4c4fb78 100644
      data[3] = static_cast<uint8_t>(btns >> 8);
      return true;
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..f111040 100644
+index e60e0ba..b80de86 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -30,6 +30,172 @@
+@@ -30,6 +30,173 @@
  #include <thread>
  #include <unordered_map>
  #include <sstream>
@@ -3826,6 +3826,7 @@ index e60e0ba..f111040 100644
 +void ps2xMenuUpdate();
 +void ps2xMenuDraw();
 +bool ps2xMenuQuitRequested();
++void ps2xToggleFullscreen();
 +
 +#if defined(__linux__)
 +#include <csignal>
@@ -3991,7 +3992,7 @@ index e60e0ba..f111040 100644
  
  namespace ps2_stubs
  {
-@@ -429,6 +595,105 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -429,6 +596,105 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
                               static_cast<double>(pushed - s_lastPushed) / elapsed,
                               static_cast<unsigned long long>(underruns - s_lastUnderruns),
                               static_cast<unsigned long long>(audioDrops - s_lastAudioDrops));
@@ -4097,7 +4098,7 @@ index e60e0ba..f111040 100644
                  s_lastReport = now;
                  s_lastTick = currentTick;
                  s_hostFrames = 0u;
-@@ -763,9 +1028,14 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -763,9 +1029,14 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -4112,7 +4113,7 @@ index e60e0ba..f111040 100644
                                       cpuContext->vu0_vpu_stat =
                                           (cpuContext->vu0_vpu_stat & ~0x0600u) |
                                           (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
-@@ -781,9 +1051,14 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -781,9 +1052,14 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -4127,7 +4128,7 @@ index e60e0ba..f111040 100644
                                       cpuContext->vu0_vpu_stat =
                                           (cpuContext->vu0_vpu_stat & ~0x0600u) |
                                           (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
-@@ -799,6 +1074,7 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -799,6 +1075,7 @@ bool PS2Runtime::syncCoreSubsystems()
  
  bool PS2Runtime::initialize(const char *title)
  {
@@ -4135,7 +4136,7 @@ index e60e0ba..f111040 100644
      try
      {
          if (!m_memory.initialize())
-@@ -817,10 +1093,16 @@ bool PS2Runtime::initialize(const char *title)
+@@ -817,10 +1094,15 @@ bool PS2Runtime::initialize(const char *title)
  #else
          SetConfigFlags(FLAG_WINDOW_RESIZABLE);
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title);
@@ -4146,8 +4147,7 @@ index e60e0ba..f111040 100644
          SetTargetFPS(60);
 +        if (const char *fs = std::getenv("PS2X_FULLSCREEN"); fs && fs[0] != '\0' && fs[0] != '0')
 +        {
-+            ToggleBorderlessWindowed();
-+            ClearWindowState(FLAG_WINDOW_TOPMOST); // raylib makes borderless windows always-on-top: Alt+Tab could not leave
++            ps2xToggleFullscreen();
 +        }
          if (m_debugUiInitCallback)
          {
@@ -4461,7 +4461,7 @@ index e60e0ba..f111040 100644
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
      return m_eeScheduler->checkpointDue(cycles);
-@@ -2543,29 +3097,429 @@ void PS2Runtime::run()
+@@ -2543,29 +3097,449 @@ void PS2Runtime::run()
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
  
@@ -4477,8 +4477,28 @@ index e60e0ba..f111040 100644
 +            ps2xGpuToggleView();
 +        if (IsKeyPressed(KEY_F11))
 +        {
-+            ToggleBorderlessWindowed();
-+            ClearWindowState(FLAG_WINDOW_TOPMOST);
++            ps2xToggleFullscreen();
++        }
++        {
++            // double click toggles fullscreen: two left clicks within 0.4 s, close together
++            static double s_lastClick = -1.0;
++            static Vector2 s_lastPos{};
++            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
++            {
++                const double now = GetTime();
++                const Vector2 pos = GetMousePosition();
++                const float dx = pos.x - s_lastPos.x, dy = pos.y - s_lastPos.y;
++                if (s_lastClick >= 0.0 && now - s_lastClick <= 0.4 && dx * dx + dy * dy <= 24.0f * 24.0f)
++                {
++                    ps2xToggleFullscreen();
++                    s_lastClick = -1.0;
++                }
++                else
++                {
++                    s_lastClick = now;
++                    s_lastPos = pos;
++                }
++            }
 +        }
 +        ps2xMenuUpdate();
 +        Ps2xGpuFrame gpuFrame{};
@@ -4899,7 +4919,7 @@ index e60e0ba..f111040 100644
          {
              RUNTIME_LOG("[run] window close requested, breaking out of loop");
              requestStop();
-@@ -2584,8 +3538,479 @@ void PS2Runtime::run()
+@@ -2584,8 +3558,501 @@ void PS2Runtime::run()
          m_debugUiShutdownCallback(*this, m_debugUiUserData);
          m_debugUiInitialized = false;
      }
@@ -4936,6 +4956,7 @@ index e60e0ba..f111040 100644
 +#include <vector>
 +extern std::atomic<int> g_ps2xSpu2Gauss;              // iop_spu2.cpp (-1: not read yet)
 +void ps2xGpuSetTexSharp(uint32_t mode, uint32_t cap); // gs_gpu_renderer.cpp
++void ps2xToggleFullscreen();                          // realfullscreen_patch.py
 +bool ps2xReadGlfwGamepad(uint16_t &pressedMask, float &lx, float &ly, float &rx, float &ry); // Pad.cpp
 +
 +namespace
@@ -5040,7 +5061,7 @@ index e60e0ba..f111040 100644
 +        }
 +    }
 +
-+    bool ps2xMenuFullscreen() { return IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE); }
++    bool ps2xMenuFullscreen() { return IsWindowFullscreen(); }
 +
 +    // launcher.cfg is shared with the launcher: keep its other lines, replace ours.
 +    void ps2xMenuSave()
@@ -5238,8 +5259,7 @@ index e60e0ba..f111040 100644
 +            switch (m.selected)
 +            {
 +            case MiDisplay:
-+                ToggleBorderlessWindowed();
-+                ClearWindowState(FLAG_WINDOW_TOPMOST);
++                ps2xToggleFullscreen();
 +                break;
 +            case MiSharpen:
 +                if (m.gpu)
@@ -5379,6 +5399,28 @@ index e60e0ba..f111040 100644
 +    ps2xMenuText(help2, (sw - ps2xMenuTextWidth(help2, 20.0f * u)) * 0.5f, fy + 34.0f * u, 20.0f * u, Color{230, 220, 190, 220});
 +}
 +// <<< in-game settings menu
++
++// >>> real fullscreen (realfullscreen_patch.py)
++void ps2xToggleFullscreen()
++{
++    static int s_windowW = 0, s_windowH = 0;
++    if (!IsWindowFullscreen())
++    {
++        const int monitor = GetCurrentMonitor();
++        s_windowW = GetScreenWidth();
++        s_windowH = GetScreenHeight();
++        // the monitor's current mode, so entering fullscreen changes no display setting
++        SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
++        ToggleFullscreen();
++    }
++    else
++    {
++        ToggleFullscreen();
++        if (s_windowW > 0 && s_windowH > 0)
++            SetWindowSize(s_windowW, s_windowH);
++    }
++}
++// <<< real fullscreen
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 index f872edd..e1b4a59 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp

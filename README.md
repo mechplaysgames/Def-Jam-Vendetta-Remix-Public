@@ -22,19 +22,26 @@ saving and two players are barely tested. Reports are welcome; see [TESTING.md](
 You need 64-bit Linux, a graphics card with OpenGL 4.5, about 10 GB of free space, and your disc dumped as an
 `.iso` or `.chd` file.
 
+**The easy way (Bazzite, Fedora 43 or newer):**
+
+1. Download `defjam-vendetta-linux-x86_64.tar.gz` from the
+   [release page](https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/releases) and unpack it anywhere.
+2. Open `DefJamLauncher` in the unpacked `DefJamVendetta` folder.
+3. The launcher looks for your disc file on the computer. Press Enter to use the one it found, or drag your
+   `.iso` / `.chd` onto the window, or press Enter to pick it. It extracts the disc (a few minutes) and
+   the first row turns into **PLAY**.
+
+**From a terminal (any recent Linux):**
+
 ```bash
 git clone https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public.git
 cd Def-Jam-Vendetta-Remix-Public
 ./install.sh "/path/to/Def Jam - Vendetta (USA).iso"
 ```
 
-The installer extracts your disc, downloads the ready-made game program from the
-[release page](https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/releases) if your system can run
-it, and adds **Def Jam Vendetta** to your applications menu. The ready-made program needs a recent system
-(Bazzite, Fedora 43 or newer); on anything older the installer builds the game from source instead, which takes
-10 to 30 minutes and may first ask you to install build tools.
-
-Then start it from the menu, or with `./DefJamLauncher`.
+The installer extracts your disc, downloads the ready-made game program if your system can run it, and adds
+**Def Jam Vendetta** to your applications menu. On systems older than Fedora 43 it builds the game from source
+instead, which takes 10 to 30 minutes and may first ask you to install build tools.
 
 ## Using it
 

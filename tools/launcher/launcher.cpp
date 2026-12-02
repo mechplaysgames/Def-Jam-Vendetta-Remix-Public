@@ -6,10 +6,16 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
+#include <chrono>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace
@@ -81,6 +87,213 @@ namespace
         case 12: return "4K + smoothest  (may slow down)";
         default: return "?";
         }
+    }
+
+
+    // ---- first-time setup: find, pick or receive the disc file, then run install.sh on it --------------------
+    // The disc is recognised by what it is, not where it is: the USA ISO is exactly 2,216,034,304 bytes; a .chd
+    // (compressed, so no fixed size) must carry the game's name.
+    const long long kIsoBytes = 2216034304LL;
+
+    std::string lower(std::string v)
+    {
+        for (char &c : v)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return v;
+    }
+
+    bool hasExt(const std::string &path, const char *ext)
+    {
+        const std::string l = lower(path);
+        const size_t n = std::strlen(ext);
+        return l.size() > n && l.compare(l.size() - n, n, ext) == 0;
+    }
+
+    bool looksLikeDisc(const std::string &path, long long size)
+    {
+        if (hasExt(path, ".iso"))
+            return size == kIsoBytes;
+        if (hasExt(path, ".chd"))
+        {
+            const std::string name = lower(path.substr(path.find_last_of('/') + 1));
+            return size > 500000000LL && (name.find("def jam") != std::string::npos || name.find("defjam") != std::string::npos ||
+                                          name.find("vendetta") != std::string::npos || name.find("slus-20639") != std::string::npos ||
+                                          name.find("slus_206") != std::string::npos);
+        }
+        return false;
+    }
+
+    struct DiscSearch
+    {
+        std::chrono::steady_clock::time_point deadline;
+        int dirsLeft = 30000;
+        std::string found;    // the ISO, recognised by its exact size: the search stops here
+        std::string foundChd; // a .chd with the game's name: used only if no ISO turns up (it needs converting)
+    };
+
+    // Depth-limited walk that skips hidden folders and never follows folder links.
+    void searchDir(const std::string &dir, int depth, DiscSearch &st)
+    {
+        if (!st.found.empty() || depth > 7 || --st.dirsLeft < 0 || std::chrono::steady_clock::now() > st.deadline)
+            return;
+        DIR *d = opendir(dir.c_str());
+        if (!d)
+            return;
+        std::vector<std::string> subdirs;
+        while (const dirent *e = readdir(d))
+        {
+            if (e->d_name[0] == '.')
+                continue;
+            const std::string path = dir + "/" + e->d_name;
+            struct stat sb;
+            if (lstat(path.c_str(), &sb) != 0)
+                continue;
+            if (S_ISDIR(sb.st_mode))
+                subdirs.push_back(path);
+            else if ((S_ISREG(sb.st_mode) || S_ISLNK(sb.st_mode)) && (hasExt(path, ".iso") || hasExt(path, ".chd")))
+            {
+                struct stat target;
+                if (stat(path.c_str(), &target) == 0 && S_ISREG(target.st_mode) && looksLikeDisc(path, static_cast<long long>(target.st_size)))
+                {
+                    if (hasExt(path, ".iso"))
+                    {
+                        st.found = path;
+                        break;
+                    }
+                    if (st.foundChd.empty())
+                        st.foundChd = path;
+                }
+            }
+        }
+        closedir(d);
+        for (const std::string &sub : subdirs)
+            searchDir(sub, depth + 1, st);
+    }
+
+    struct Setup
+    {
+        std::mutex lock;
+        std::string found;             // disc file the search or the file chooser came up with
+        std::string note;              // one line for the user (progress, or why it stopped)
+        std::atomic<bool> searching{false}, choosing{false};
+        pid_t pid = -1;                // install.sh while it runs
+        bool failed = false;
+        double nextPoll = 0.0;
+    };
+
+    void startSearch(Setup &su)
+    {
+        su.searching = true;
+        std::thread([&su]
+        {
+            DiscSearch st;
+            st.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+            std::vector<std::string> roots;
+            if (const char *home = std::getenv("HOME"))
+                roots.push_back(home);
+            if (const char *user = std::getenv("USER"))
+                roots.push_back(std::string("/run/media/") + user);
+            roots.push_back("/media");
+            roots.push_back("/mnt");
+            for (const std::string &root : roots)
+                searchDir(root, 0, st);
+            {
+                std::lock_guard<std::mutex> g(su.lock);
+                if (su.found.empty())
+                    su.found = !st.found.empty() ? st.found : st.foundChd;
+            }
+            su.searching = false;
+        }).detach();
+    }
+
+    // The desktop's own file chooser (KDE: kdialog, GNOME and others: zenity).
+    void startChooser(Setup &su)
+    {
+        if (su.choosing.exchange(true))
+            return;
+        std::thread([&su]
+        {
+            const char *cmd =
+                "if command -v kdialog >/dev/null 2>&1; then kdialog --title 'Choose your Def Jam Vendetta disc file' "
+                "--getopenfilename \"$HOME\" 'Disc images (*.iso *.chd *.ISO *.CHD)' 2>/dev/null; "
+                "elif command -v zenity >/dev/null 2>&1; then zenity --file-selection --title='Choose your Def Jam Vendetta disc file' "
+                "--file-filter='Disc images | *.iso *.chd *.ISO *.CHD' 2>/dev/null; else echo NOCHOOSER; fi";
+            std::string out;
+            if (FILE *f = popen(cmd, "r"))
+            {
+                char buf[1024];
+                while (std::fgets(buf, sizeof(buf), f))
+                    out += buf;
+                pclose(f);
+            }
+            while (!out.empty() && (out.back() == '\n' || out.back() == '\r'))
+                out.pop_back();
+            {
+                std::lock_guard<std::mutex> g(su.lock);
+                if (out == "NOCHOOSER")
+                    su.note = "No file chooser on this system: drag the disc file onto this window instead";
+                else if (!out.empty())
+                {
+                    su.found = out;
+                    su.note.clear();
+                }
+            }
+            su.choosing = false;
+        }).detach();
+    }
+
+    // install.sh links the disc file, extracts it, fetches or builds the game program if it is missing and adds
+    // the menu shortcut. Its output goes to install.log; the last line is shown while it runs.
+    void startInstall(Setup &su, const std::string &disc)
+    {
+        if (su.pid > 0)
+            return;
+        su.failed = false;
+        su.note = "Starting...";
+        const pid_t pid = fork();
+        if (pid == 0)
+        {
+            const int fd = open("install.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd >= 0)
+            {
+                dup2(fd, 1);
+                dup2(fd, 2);
+            }
+            if (disc.empty())
+                execl("/bin/bash", "bash", "install.sh", static_cast<char *>(nullptr));
+            else
+                execl("/bin/bash", "bash", "install.sh", disc.c_str(), static_cast<char *>(nullptr));
+            _exit(127);
+        }
+        su.pid = pid;
+    }
+
+    std::string lastLogLine()
+    {
+        std::string last;
+        if (FILE *f = std::fopen("install.log", "r"))
+        {
+            std::fseek(f, 0, SEEK_END);
+            const long size = std::ftell(f);
+            std::fseek(f, size > 4096 ? size - 4096 : 0, SEEK_SET);
+            char buf[512];
+            while (std::fgets(buf, sizeof(buf), f))
+            {
+                std::string line(buf);
+                // progress bars rewrite one line with carriage returns: keep what is after the last one
+                while (!line.empty() && (line.back() == '\n' || line.back() == '\r' || line.back() == ' '))
+                    line.pop_back();
+                const size_t cr = line.find_last_of('\r');
+                if (cr != std::string::npos)
+                    line = line.substr(cr + 1);
+                if (line.rfind("==> ", 0) == 0)
+                    line = line.substr(4);
+                if (!line.empty())
+                    last = line;
+            }
+            std::fclose(f);
+        }
+        return last;
     }
 
     std::string gameDir()
@@ -307,10 +520,19 @@ int main(int argc, char **argv)
         }
     const bool hasCover = cover.id != 0;
 
-    const bool haveGame = FileExists(kGame);
-    const bool haveIso = FileExists(kIso);
-    const bool haveDisc = FileExists(kElf);
-    const bool ready = haveGame && haveIso && haveDisc;
+    bool haveGame = FileExists(kGame);
+    bool haveIso = FileExists(kIso);
+    bool haveDisc = FileExists(kElf);
+    bool ready = haveGame && haveIso && haveDisc;
+    const bool selfTestSetup = selfTest && argc >= 4 && !std::strcmp(argv[3], "setup");
+    Setup setup;
+    if (selfTestSetup)
+    {
+        ready = haveDisc = haveIso = false;
+        setup.found = "/home/you/Games/Def Jam - Vendetta (USA).iso";
+    }
+    else if (!haveDisc || !haveIso)
+        startSearch(setup); // look for the disc file while the window is already up
 
     const int nTex = countFiles("textures_hd", ".png");
     const int nMovies = countFiles("movies_hd", ".h264", ".x2.", false);
@@ -349,6 +571,68 @@ int main(int argc, char **argv)
             if (IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT))
                 back = true;
         }
+        // ---- first-time setup ----
+        const bool needDisc = !haveDisc || !haveIso;
+        std::string foundDisc, setupNote;
+        {
+            std::lock_guard<std::mutex> g(setup.lock);
+            foundDisc = setup.found;
+            setupNote = setup.note;
+        }
+        if (!ready && !selfTest)
+        {
+            if (setup.pid > 0)
+            {
+                int status = 0;
+                if (waitpid(setup.pid, &status, WNOHANG) == setup.pid)
+                {
+                    setup.pid = -1;
+                    haveGame = FileExists(kGame);
+                    haveIso = FileExists(kIso);
+                    haveDisc = FileExists(kElf);
+                    ready = haveGame && haveIso && haveDisc;
+                    setup.failed = !ready;
+                    const std::string line = lastLogLine();
+                    std::lock_guard<std::mutex> g(setup.lock);
+                    setup.note = ready ? "" : (line.empty() ? "Setup stopped" : line);
+                }
+                else if (t >= setup.nextPoll)
+                {
+                    setup.nextPoll = t + 0.5;
+                    const std::string line = lastLogLine();
+                    std::lock_guard<std::mutex> g(setup.lock);
+                    if (!line.empty())
+                        setup.note = line;
+                }
+            }
+            else
+            {
+                if (IsFileDropped())
+                {
+                    const FilePathList dropped = LoadDroppedFiles();
+                    if (dropped.count > 0)
+                    {
+                        const std::string path = dropped.paths[0];
+                        std::lock_guard<std::mutex> g(setup.lock);
+                        if (hasExt(path, ".iso") || hasExt(path, ".chd"))
+                        {
+                            setup.found = path;
+                            setup.note.clear();
+                            setup.failed = false;
+                        }
+                        else
+                            setup.note = "That is not an .iso or .chd file";
+                    }
+                    UnloadDroppedFiles(dropped);
+                }
+                if (needDisc && IsKeyPressed(KEY_O))
+                    startChooser(setup);
+            }
+        }
+        else if (IsFileDropped())
+            UnloadDroppedFiles(LoadDroppedFiles());
+        const bool setupBusy = setup.pid > 0;
+
         const Item *items = extras ? kExtrasPage : kMainPage;
         const int Count = extras ? 9 : 8;
         const auto isAction = [](Item it) { return it == Play || it == Quit || it == Extras || it == Back; };
@@ -412,6 +696,15 @@ int main(int argc, char **argv)
             save(s);
         }
         if (accept && cur == Play && ready) start = true;
+        else if (accept && cur == Play && !selfTest && !setupBusy)
+        {
+            if (!needDisc)
+                startInstall(setup, "");            // disc is here, the game program is not
+            else if (!foundDisc.empty())
+                startInstall(setup, foundDisc);
+            else
+                startChooser(setup);
+        }
         if (accept && cur == Quit) quit = true;
         if (accept && cur == Extras) { extras = true; selected = 0; }
         else if (extras && (back || (accept && cur == Back))) { extras = false; selected = 6; }
@@ -482,7 +775,7 @@ int main(int argc, char **argv)
             const Item item = items[i];
             const float y = rowY0 + i * rowH;
             const bool on = i == selected;
-            const bool disabled = item == Play && !ready;
+            const bool disabled = item == Play && !ready && setupBusy;
             const float pulse = on ? 0.5f + 0.5f * std::sin(t * 6.0) : 0.0f;
             if (on)
                 slab(rowX - 14.0f, y - 2.0f, rowW + 28.0f, rowH - 2.0f, 12.0f,
@@ -493,7 +786,13 @@ int main(int argc, char **argv)
             value[0] = 0;
             switch (item)
             {
-            case Play: label = ready ? "PLAY" : "PLAY (files missing)"; break;
+            case Play:
+                if (ready) label = "PLAY";
+                else if (setupBusy) label = "SETTING UP...";
+                else if (!needDisc) label = "GET THE GAME";
+                else if (!foundDisc.empty()) label = "USE THIS DISC";
+                else label = setup.searching ? "FINDING DISC..." : "ADD YOUR DISC";
+                break;
             case Resolution:
                 label = hasCover ? "RES" : "RESOLUTION";
                 if (s.renderer == 0)
@@ -568,9 +867,40 @@ int main(int argc, char **argv)
 
         if (!ready)
         {
-            const char *why = !haveGame ? "Game build not found - run ./rebuild_game.sh in the ps2dev box first"
-                              : (!haveIso ? "Disc image not found in iso/" : "Extracted disc not found in disc/");
-            text(uiFont, why, 480.0f - textWidth(uiFont, why, 18.0f) / 2.0f, 548.0f, 18.0f, Color{255, 120, 120, 255});
+            // one line saying where setup stands, one line saying what to do
+            std::string line1, line2;
+            Color c1{255, 255, 255, 240};
+            if (setupBusy)
+            {
+                line1 = setupNote.empty() ? "Working..." : setupNote;
+                line2 = "Setting up: extracting your disc takes a few minutes. Details are written to install.log";
+            }
+            else if (setup.failed)
+            {
+                line1 = "Setup stopped: " + setupNote;
+                line2 = "See install.log in the game folder.   Enter: try again";
+                c1 = Color{255, 120, 120, 255};
+            }
+            else if (!needDisc)
+            {
+                line1 = "Your disc is ready. The game program is missing.";
+                line2 = "Enter: download it (or build it if this system needs that)";
+            }
+            else if (!foundDisc.empty())
+            {
+                line1 = "Found: " + foundDisc;
+                line2 = "Enter: use this file     O: choose another     or drag an .iso / .chd onto this window";
+            }
+            else
+            {
+                line1 = !setupNote.empty() ? setupNote : (setup.searching ? "Looking for your Def Jam Vendetta disc file on this computer..."
+                                                                          : "No disc file found on this computer.");
+                line2 = "Drag your .iso or .chd onto this window, or press Enter to choose it";
+            }
+            while (line1.size() > 24 && textWidth(uiFont, line1.c_str(), 16.0f) > 920.0f) // keep the end: the file name
+                line1 = "..." + line1.substr(line1.size() > 12 ? 9 : 0);
+            text(uiFont, line1.c_str(), 480.0f - textWidth(uiFont, line1.c_str(), 16.0f) / 2.0f, 550.0f, 16.0f, c1);
+            text(uiFont, line2.c_str(), 480.0f - textWidth(uiFont, line2.c_str(), 14.0f) / 2.0f, 574.0f, 14.0f, Color{240, 200, 60, 235});
         }
         else if (extras)
         {
@@ -594,7 +924,7 @@ int main(int argc, char **argv)
             const char *help = "Arrows / D-pad: choose and change     Enter / Cross / Start: select     Esc: quit";
             text(uiFont, help, 480.0f - textWidth(uiFont, help, 16.0f) / 2.0f, 552.0f, 16.0f, Color{200, 200, 205, 200});
         }
-        const char *keys = "In game:  F1 or L3+R3 settings   F11 fullscreen   Arrows + Z X C V   Enter = Start";
+        const char *keys = ready ? "In game:  F1 or L3+R3 settings   F11 fullscreen   Arrows + Z X C V   Enter = Start" : "";
         text(uiFont, keys, 480.0f - textWidth(uiFont, keys, 14.0f) / 2.0f, 574.0f, 14.0f, Color{160, 160, 165, 200});
         EndDrawing();
 

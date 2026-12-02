@@ -11,3 +11,4 @@ echo "==> built ./DefJamLauncher"
 onhost() { if [[ -f /run/.containerenv ]] && command -v distrobox-host-exec >/dev/null; then distrobox-host-exec "$@"; else "$@"; fi; }
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview.png > /dev/null 2>&1 && echo "==> preview: launcher_preview.png" || echo "==> preview skipped (no display)"
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview_extras.png extras > /dev/null 2>&1 || true
+onhost "$PWD/DefJamLauncher" --selftest launcher_preview_setup.png setup > /dev/null 2>&1 || true

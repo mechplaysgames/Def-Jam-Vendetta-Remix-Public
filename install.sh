@@ -51,15 +51,9 @@ make_box() {
 }
 
 if [[ ! -f disc/SYSTEM.CNF ]]; then
-  say "Extracting your disc (a few minutes)"
-  if [[ -e "$CHD" && ! -e "$ISO" ]] && ! have gcc; then
-    # a .chd needs a small helper compiled first
-    if atomic; then make_box; in_box "bash setup_recomp.sh disc" || die "extracting the disc failed"
-    else die "a .chd needs gcc to unpack. Install gcc (or convert the dump to .iso) and run this again."; fi
-  else
-    have python3 || die "python3 is needed. Install it and run this again."
-    bash setup_recomp.sh disc || die "extracting the disc failed (is this the USA disc, SLUS-20639?)"
-  fi
+  say "Extracting your disc (a few minutes; a .chd takes several more)"
+  have python3 || die "python3 is needed. Install it and run this again."
+  bash setup_recomp.sh disc || die "extracting the disc failed. The lines above say why."
 fi
 [[ -f disc/SLUS_206.39 ]] || die "this is not the USA disc (SLUS-20639): disc/SLUS_206.39 is missing"
 
@@ -69,7 +63,14 @@ if ! runs_here && [[ "${BUILD:-0}" != 1 ]]; then
   say "Looking for the ready-made program on the release page"
   URL="$(curl -fsSL "https://api.github.com/repos/$REPO/releases" 2>/dev/null | grep -o "https://[^\"]*/$PKG" | sed -n 1p)"
   if [[ -n "$URL" ]] && curl -fL --progress-bar -o "$PKG.part" "$URL"; then
-    mv -f "$PKG.part" "$PKG"; tar -xzf "$PKG" && rm -f "$PKG"
+    mv -f "$PKG.part" "$PKG"
+    # the package is either the two programs at their paths, or a whole game folder (DefJamVendetta/...)
+    if tar -tzf "$PKG" | sed -n 1p | grep -q '^DefJamVendetta/'; then
+      tar -xzf "$PKG" --strip-components=1 DefJamVendetta/DefJamLauncher "DefJamVendetta/$GAME"
+    else
+      tar -xzf "$PKG"
+    fi
+    rm -f "$PKG"
     if runs_here; then echo "ready-made program installed"
     else
       echo "The ready-made program needs newer system libraries than this system has:"

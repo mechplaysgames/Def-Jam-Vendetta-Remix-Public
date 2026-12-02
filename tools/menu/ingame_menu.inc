@@ -9,6 +9,7 @@
 #include <vector>
 extern std::atomic<int> g_ps2xSpu2Gauss;              // iop_spu2.cpp (-1: not read yet)
 void ps2xGpuSetTexSharp(uint32_t mode, uint32_t cap); // gs_gpu_renderer.cpp
+void ps2xToggleFullscreen();                          // realfullscreen_patch.py
 bool ps2xReadGlfwGamepad(uint16_t &pressedMask, float &lx, float &ly, float &rx, float &ry); // Pad.cpp
 
 namespace
@@ -113,7 +114,7 @@ namespace
         }
     }
 
-    bool ps2xMenuFullscreen() { return IsWindowState(FLAG_BORDERLESS_WINDOWED_MODE); }
+    bool ps2xMenuFullscreen() { return IsWindowFullscreen(); }
 
     // launcher.cfg is shared with the launcher: keep its other lines, replace ours.
     void ps2xMenuSave()
@@ -311,8 +312,7 @@ void ps2xMenuUpdate()
             switch (m.selected)
             {
             case MiDisplay:
-                ToggleBorderlessWindowed();
-                ClearWindowState(FLAG_WINDOW_TOPMOST);
+                ps2xToggleFullscreen();
                 break;
             case MiSharpen:
                 if (m.gpu)

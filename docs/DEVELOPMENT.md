@@ -80,7 +80,9 @@ Keyboard and gamepads (incl. 8BitDo) work.
 `./DefJamLauncher` (built by `rebuild_game.sh` from `tools/launcher/launcher.cpp`; raylib, original shapes-and-text
 artwork) picks resolution scale, windowed/fullscreen, aspect and renderer, remembers them in `launcher.cfg`, and
 starts the game. Defaults: GPU renderer at 10x (more than a 4K screen shows, shrunk to fit for smooth edges) and 16:9 widescreen; `run_game.sh`
-uses the same defaults. In game, F11 toggles borderless fullscreen (`PS2X_FULLSCREEN=1` starts in it).
+uses the same defaults. In game, F11 or a double click toggles fullscreen (`PS2X_FULLSCREEN=1` starts in it). Fullscreen is the
+window manager's real fullscreen state at the monitor's current mode (`realfullscreen_patch.py`): raylib's
+borderless-windowed mode was kept inside the work area by KDE, which left the panel visible under the game.
 
 The launcher's "Extras" page has a switch for each add-on, with the number of files found: hi-res images
 (`textures_hd/`, off = `PS2X_TEX_HD=0`), hi-res movies (`movies_hd/`, off = `PS2X_MOVIE_HD=0`), 60 fps movies

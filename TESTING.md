@@ -16,6 +16,14 @@ Thank you for trying it. This page covers what you need, how to build it, what t
 
 ## Install
 
+**Without a terminal** (Bazzite, Fedora 43 or newer): download `defjam-vendetta-linux-x86_64.tar.gz` from the
+release page, unpack it, and open `DefJamLauncher` in the `DefJamVendetta` folder. The launcher searches your
+computer for the disc file (it recognises the USA ISO by its exact size) and offers it; you can also drag the
+file onto the window or pick it with Enter. It then extracts the disc and the first row becomes PLAY. If
+anything stops, the reason is in `install.log` in that folder.
+
+**With a terminal** (any recent Linux):
+
 ```bash
 git clone https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public.git
 cd Def-Jam-Vendetta-Remix-Public

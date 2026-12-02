@@ -128,7 +128,17 @@ def flac_decode(data, nsamples, blocksize):
 
 class FlacLib:
     def __init__(s):
-        L = ctypes.CDLL('libFLAC.so.8'); s.L = L
+        # whichever FLAC library the system has (the stream-decoder calls used here are the same in all of them)
+        import ctypes.util
+        L = None
+        for name in (ctypes.util.find_library('FLAC'), 'libFLAC.so.14', 'libFLAC.so.12', 'libFLAC.so.8'):
+            if not name: continue
+            try: L = ctypes.CDLL(name); break
+            except OSError: pass
+        if L is None:
+            raise SystemExit('This .chd has FLAC-compressed parts and no FLAC library was found. '
+                             'Install it (package "flac-libs", "libflac" or "flac") or use an .iso dump.')
+        s.L = L
         L.FLAC__stream_decoder_new.restype = ctypes.c_void_p
         for fn in ('FLAC__stream_decoder_delete', 'FLAC__stream_decoder_finish', 'FLAC__stream_decoder_process_until_end_of_stream'):
             getattr(L, fn).argtypes = [ctypes.c_void_p]
@@ -238,7 +248,8 @@ def main():
         cache[i] = raw
         if len(cache) > 2048: cache.pop(next(iter(cache)))
         return raw, crc, hassub
-    out = open(a[1], 'wb'); bad = 0; t0 = time.time(); written = 0
+    part = a[1] + '.part'   # written here and renamed when complete, so a failed run leaves no broken ISO
+    out = open(part, 'wb'); bad = 0; t0 = time.time(); written = 0
     for i in range(chd['hunks']):
         raw, crc, hassub = get(i)
         if verify and crc is not None and hassub and binascii.crc_hqx(raw, 0xFFFF) != crc:
@@ -250,6 +261,9 @@ def main():
             el = time.time() - t0
             print(f'{i}/{chd["hunks"]} hunks  {el:.0f}s  eta {el / max(i,1) * (chd["hunks"]-i):.0f}s  bad={bad}', flush=True)
     out.close()
+    if bad:
+        os.remove(part); raise SystemExit(f'{bad} parts of the .chd failed their checksum: the file is damaged')
+    os.replace(part, a[1])
     print(f'DONE sectors={written} bytes={written*2048} bad_hunks={bad} time={time.time()-t0:.0f}s', flush=True)
 
 if __name__ == '__main__':
