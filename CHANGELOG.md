@@ -3,6 +3,14 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
+## Unreleased
+
+- Fixed: the game could freeze in the middle of a fight, most often on The Warehouse (a fault in how the
+  recompiled code resumed a function that calls itself)
+- Fixed: fighter close-ups on The Warehouse stage (intros and the victory shot) were over-lit, with white, flat
+  skin. Comparisons with overflowed numbers now work the way the PS2 does them
+- Checked: Story mode saves its progress
+
 ## v0.2.0-test, 2026-12-02
 
 - First Windows test build: a zip with the launcher and the game. The launcher finds or takes your `.iso` and

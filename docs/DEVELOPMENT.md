@@ -319,7 +319,34 @@ SPU2 stems, AutoDMA and SIF DMA traces, `PS2X_EE_CYCLE_SCALE`, `PS2X_IOP_CPI`) w
 script yet; `patches/runtime-snapshot-2026-11-30.patch.gz` is the full `git diff` of the PS2Recomp tree
 (base ccc1655) with everything applied (generated game code excluded), as a reference.
 
-Known open issue: the EE sound thread (entry 0x1d6c20) once returned to pc=0 during a fight (saved ra lost).
+Fixed 2026-12-03, the sound thread returning to pc=0 in fights (`dispatchreentry_patch.py`). The sound thread
+(entry 0x1d6c20) runs per-tick callbacks; one, 0x1ceaf8, calls 0x1ceb18, which walks animation/sequence nodes
+whose handler 0x1cfdd8 calls 0x1ce110, which calls 0x1ceb18 again (the same chain appears with 0x1cebf0). When
+the EE yielded at that inner call, `dispatchGuestBranch` had already set `ctx->pc` to the inner target; every C++
+frame unwound, and the outer dispatch of the same function saw `ctx->pc == entryPc`, took it for a stub that had
+returned without setting pc, and continued the caller at its fall-through with the inner frame's $sp. The caller
+then loaded its return address from the wrong slot (0) and the thread exited ("reached pc=0 from branch_pc=0x1ceb0c
+ra=0x0"); the game froze without it. The stub guess now also requires $sp to be unchanged; otherwise the yield
+is left to the scheduler. On The Warehouse it fires several times a minute (logged as "[dispatch] nested yield
+... kept"): 19 caught in two 10-minute runs of fights there on 2026-12-03, at 60 fps with no audio underruns and no
+thread exit. The thread-exit report goes to run.log ("[crash] thread 3 ..."), not crash.log.
+
+Fixed 2026-12-03, over-lit fighter close-ups on The Warehouse (`fpucompare_patch.py`). The intro camera's light
+colour is animated by 0x19ed00, which looks up the two keyframes around the current time and interpolates:
+t = (time - k0) / (k1 - k0), then f = 1 - t clamped to 0..1 with c.lt.s, and colour = base * f. Two keyframes
+share a time, so the division is by zero and gives -0x7fffffff, as on the PS2, and f = 0x7fffffff. The PS2 FPU
+has no NaN or infinity, so that is just the largest number and the clamp sets f to 1.0. The runtime compared
+with host IEEE rules, where 0x7fffffff is NaN and every compare is false; the clamp never fired, the light
+colour stayed at 0x7fffffff, and VU1's FTOI saturated the vertex colours (GS RGBA 0xff, so modulated textures
+came out about twice as bright, pale and flat). All C.cond.S compares now map each operand to a sign-magnitude
+key (zero and denormals to 0, exponent 255 an ordinary value) and compare the keys; the unordered conditions
+never hold. Checked against footage of the PS2 version: the intro and victory close-ups are now tan and shaded, and fights
+there still run at 60 fps. Found with three
+dev aids that are not in the patch: `vu1satlog_patch.py` (PS2X_VU1_SATLOG=1 with PS2X_VU1_NO_AOT=1: VU1 FTOI
+results that saturate, with the instructions before them and every register), `fpuzero_patch.py`
+(PS2X_FPU_ZEROLOG=1: EE FPU divisions by zero, by host calling site) and `maxwrite_patch.py`
+(PS2X_MAXWRITE_LOG=1: guest stores of 0x7fffffff, by guest pc). `gscaptrigger_patch.py` makes the F2 GS
+capture also fire when the number in `claude_ctl/gscap.txt` changes.
 
 ### GPU renderer (`PS2X_RENDERER=gpu`)
 OpenGL 4.5 GS renderer (`tools/gpu/`, wired in by `gpu_patch.py`). Surfaces hold raw GS pixel words
@@ -409,6 +436,8 @@ The graphics and X11 libraries are opened at run time by GLFW. Work files are in
 - `./rebuild_game.sh` (inside the distrobox) — recompile, sync generated code into the runtime, build.
 - `./run_game.sh` — launch on the host (needs the GPU driver); writes `run.log`.
 - `./test_gpu.sh [scale]` — rebuild in the distrobox, then run with the GPU renderer and perf log.
+- `./claude_runner.sh` — optional helper (run on the host): performs only `build` / `run <s>` /
+  `build_run <s>` requests written to `claude_ctl/request.txt`, with `PS2X_*` settings only.
 
 ## License
 Everything in this repository is licensed under the GNU GPL, version 3 ([LICENSE](../LICENSE)), the license of

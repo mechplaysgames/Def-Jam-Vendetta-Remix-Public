@@ -745,7 +745,7 @@ index 06d1dc1..488dd65 100644
  
      struct EeExitHandlerRegistration
 diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
-index 65be538..f9dc9d9 100644
+index 65be538..a1c9d48 100644
 --- a/ps2xRuntime/include/ps2_runtime_macros.h
 +++ b/ps2xRuntime/include/ps2_runtime_macros.h
 @@ -1,6 +1,7 @@
@@ -780,7 +780,7 @@ index 65be538..f9dc9d9 100644
  
  // Packed Multiply-Add (PMADD)
  #define PS2_PMADDW(a, b) _mm_add_epi32(_mm_mullo_epi32(_mm_shuffle_epi32((__m128i)(a), _MM_SHUFFLE(1, 0, 3, 2)), _mm_shuffle_epi32((__m128i)(b), _MM_SHUFFLE(1, 0, 3, 2))), _mm_mullo_epi32(_mm_shuffle_epi32((__m128i)(a), _MM_SHUFFLE(3, 2, 1, 0)), _mm_shuffle_epi32((__m128i)(b), _MM_SHUFFLE(3, 2, 1, 0))))
-@@ -921,7 +924,20 @@ inline void ps2_pmthl_lw(Ctx *ctx, __m128i value)
+@@ -921,24 +924,47 @@ inline void ps2_pmthl_lw(Ctx *ctx, __m128i value)
  #define FPU_FLOOR_W_S(a) ((int32_t)floorf((float)(a)))
  #define FPU_CVT_S_W(a) ((float)(int32_t)(a))
  #define FPU_CVT_S_L(a) ((float)(int64_t)(a))
@@ -800,9 +800,50 @@ index 65be538..f9dc9d9 100644
 +}
 +#define FPU_CVT_W_S(a) (ps2xCvtWS((float)(a)))
  #define FPU_CVT_L_S(a) ((int64_t)(float)(a))
++// fpucompare_patch.py: PS2 FPU compare order. Exponent 255 is an ordinary (huge) value,
++// zero and denormals are 0, and the rest orders like a sign-magnitude integer.
++static inline int32_t ps2_fcmpkey(float value)
++{
++    const uint32_t bits = std::bit_cast<uint32_t>(value);
++    if ((bits & 0x7F800000u) == 0u)
++        return 0;
++    const int32_t magnitude = static_cast<int32_t>(bits & 0x7FFFFFFFu);
++    return (bits & 0x80000000u) ? -magnitude : magnitude;
++}
  #define FPU_C_F_S(a, b) (0)
- #define FPU_C_UN_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
-@@ -1023,9 +1039,10 @@ inline __m128i ps2_qfsrv(__m128i rs, __m128i rt, uint32_t sa)
+-#define FPU_C_UN_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_EQ_S(a, b) ((float)(a) == (float)(b))
+-#define FPU_C_UEQ_S(a, b) ((float)(a) == (float)(b) || isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_OLT_S(a, b) ((float)(a) < (float)(b))
+-#define FPU_C_ULT_S(a, b) ((float)(a) < (float)(b) || isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_OLE_S(a, b) ((float)(a) <= (float)(b))
+-#define FPU_C_ULE_S(a, b) ((float)(a) <= (float)(b) || isnan((float)(a)) || isnan((float)(b)))
++#define FPU_C_UN_S(a, b) ((void)(a), (void)(b), false)
++#define FPU_C_EQ_S(a, b) (ps2_fcmpkey(a) == ps2_fcmpkey(b))
++#define FPU_C_UEQ_S(a, b) (ps2_fcmpkey(a) == ps2_fcmpkey(b))
++#define FPU_C_OLT_S(a, b) (ps2_fcmpkey(a) < ps2_fcmpkey(b))
++#define FPU_C_ULT_S(a, b) (ps2_fcmpkey(a) < ps2_fcmpkey(b))
++#define FPU_C_OLE_S(a, b) (ps2_fcmpkey(a) <= ps2_fcmpkey(b))
++#define FPU_C_ULE_S(a, b) (ps2_fcmpkey(a) <= ps2_fcmpkey(b))
+ #define FPU_C_SF_S(a, b) (0)
+-#define FPU_C_NGLE_S(a, b) (isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_SEQ_S(a, b) ((float)(a) == (float)(b))
+-#define FPU_C_NGL_S(a, b) ((float)(a) == (float)(b) || isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_LT_S(a, b) ((float)(a) < (float)(b))
+-#define FPU_C_NGE_S(a, b) ((float)(a) < (float)(b) || isnan((float)(a)) || isnan((float)(b)))
+-#define FPU_C_LE_S(a, b) ((float)(a) <= (float)(b))
+-#define FPU_C_NGT_S(a, b) ((float)(a) <= (float)(b) || isnan((float)(a)) || isnan((float)(b)))
++#define FPU_C_NGLE_S(a, b) ((void)(a), (void)(b), false)
++#define FPU_C_SEQ_S(a, b) (ps2_fcmpkey(a) == ps2_fcmpkey(b))
++#define FPU_C_NGL_S(a, b) (ps2_fcmpkey(a) == ps2_fcmpkey(b))
++#define FPU_C_LT_S(a, b) (ps2_fcmpkey(a) < ps2_fcmpkey(b))
++#define FPU_C_NGE_S(a, b) (ps2_fcmpkey(a) < ps2_fcmpkey(b))
++#define FPU_C_LE_S(a, b) (ps2_fcmpkey(a) <= ps2_fcmpkey(b))
++#define FPU_C_NGT_S(a, b) (ps2_fcmpkey(a) <= ps2_fcmpkey(b))
+ 
+ // QFSRV: Quadword Funnel Shift Right Variable
+ // Concatenates rs || rt (256 bits) and right-shifts by SA bits, taking lower 128 bits.
+@@ -1023,9 +1049,10 @@ inline __m128i ps2_qfsrv(__m128i rs, __m128i rt, uint32_t sa)
  }
  #define PS2_QFSRV(rs, rt, sa) ps2_qfsrv((__m128i)(rs), (__m128i)(rt), (uint32_t)(sa))
  #define PS2_PCPYLD(rs, rt) _mm_unpacklo_epi64(rt, rs)
@@ -3850,7 +3891,7 @@ index 8590f14..4c4fb78 100644
      data[3] = static_cast<uint8_t>(btns >> 8);
      return true;
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..1582b56 100644
+index e60e0ba..01e380d 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -30,6 +30,195 @@
@@ -4477,7 +4518,37 @@ index e60e0ba..1582b56 100644
      if (!isCall)
      {
          if (!hasFunction(targetPc))
-@@ -2116,7 +2658,29 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+@@ -1485,6 +2027,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+ 
+     RecompiledFunction targetFn = lookupFunction(targetPc);
+     const uint32_t entryPc = ctx->pc;
++    const uint32_t entrySp = getRegU32(ctx, 29); // dispatch re-entry fix (dispatchreentry_patch.py)
+     targetFn(rdram, ctx, this);
+ 
+     if (isStopRequested() || ctx->pc == 0u)
+@@ -1494,7 +2037,20 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+ 
+     if (ctx->pc == entryPc)
+     {
+-        ctx->pc = fallthroughPc;
++        if (getRegU32(ctx, 29) == entrySp)
++        {
++            ctx->pc = fallthroughPc; // a stub returned without setting pc
++        }
++        else
++        {
++            // A nested call to this same function yielded: leave pc for the scheduler to resume.
++            static std::atomic<unsigned> s_reentryYields{0};
++            const unsigned n = s_reentryYields.fetch_add(1u, std::memory_order_relaxed);
++            if (n < 20u || (n & (n - 1u)) == 0u)
++                std::fprintf(stderr, "[dispatch] nested yield at %06x kept (sp %08x, outer call from %06x at sp %08x), #%u\n",
++                             entryPc, getRegU32(ctx, 29), sourcePc, entrySp, n + 1u);
++            return false;
++        }
+     }
+ 
+     return ctx->pc == fallthroughPc;
+@@ -2116,7 +2672,29 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
                    << std::dec << "; callbacks may corrupt it" << std::endl;
          return;
      }
@@ -4508,7 +4579,7 @@ index e60e0ba..1582b56 100644
  }
  
  uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
-@@ -2315,6 +2879,23 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2315,6 +2893,23 @@ void PS2Runtime::postEeEvent(EeEvent event)
      m_eeScheduler->postEvent(event);
  }
  
@@ -4532,7 +4603,7 @@ index e60e0ba..1582b56 100644
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
      return m_eeScheduler->checkpointDue(cycles);
-@@ -2543,29 +3124,449 @@ void PS2Runtime::run()
+@@ -2543,29 +3138,449 @@ void PS2Runtime::run()
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
  
@@ -4990,7 +5061,7 @@ index e60e0ba..1582b56 100644
          {
              RUNTIME_LOG("[run] window close requested, breaking out of loop");
              requestStop();
-@@ -2584,8 +3585,522 @@ void PS2Runtime::run()
+@@ -2584,8 +3599,522 @@ void PS2Runtime::run()
          m_debugUiShutdownCallback(*this, m_debugUiUserData);
          m_debugUiInitialized = false;
      }

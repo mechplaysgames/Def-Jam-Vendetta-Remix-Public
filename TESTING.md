@@ -102,8 +102,6 @@ real Windows PC does the same. Please report your Windows version and graphics c
 ## Known issues
 
 - The top resolution step ("4K + smoothest") drops below full speed on the Da Bridge stage.
-- The game once closed by itself during a fight; the cause is not found. If it happens to you, please send
-  `crash.log`.
 
 ## Reporting
 

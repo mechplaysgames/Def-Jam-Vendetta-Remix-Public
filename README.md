@@ -73,7 +73,6 @@ of graphics-card time, so it is best left overnight.
   (glibc 2.35 or newer), but that and AMD or Intel cards are untested.
 - Story mode (including saving its progress) and two players are barely tested.
 - The highest resolution step drops below full speed on the Da Bridge stage.
-- The game once closed by itself during a fight, and the cause is not found. If it happens, please send `crash.log`.
 
 Found something? [Open an issue](https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/issues) and attach
 `run.log`. Please do not attach or link game files.
