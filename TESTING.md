@@ -16,7 +16,7 @@ Thank you for trying it. This page covers what you need, how to build it, what t
 
 ## Install
 
-**Without a terminal** (Bazzite, Fedora 43 or newer): download `defjam-vendetta-linux-x86_64.tar.gz` from the
+**Without a terminal** (most Linux systems from 2022 on: Ubuntu 22.04, Debian 12, Fedora 36, Bazzite, SteamOS 3.5, or newer): download `defjam-vendetta-linux-x86_64.tar.gz` from the
 release page, unpack it, and open `DefJamLauncher` in the `DefJamVendetta` folder. The launcher searches your
 computer for the disc file (it recognises the USA ISO by its exact size) and offers it; you can also drag the
 file onto the window or pick it with Enter. It then extracts the disc and the first row becomes PLAY. If
@@ -33,8 +33,9 @@ cd Def-Jam-Vendetta-Remix-Public
 Give it the path to your own disc dump (`.iso` or `.chd`). It then:
 
 1. extracts your disc into the folder;
-2. downloads the ready-made game program from the release page, if your system can run it. That program was
-   built on Fedora 43, so it needs a system at least that new (Bazzite and Fedora 43 work). On anything older,
+2. downloads the ready-made game program from the release page, if your system can run it. That program is
+   a portable build: it needs only glibc 2.35 or newer and a graphics driver, with everything else built in.
+   It has only been run on Bazzite so far, so reports from other systems are welcome. On anything older,
    or with `BUILD=1 ./install.sh ...`, it builds the game from source instead: a long compile, done inside a
    distrobox it sets up on Bazzite / Fedora Atomic, and needing the packages listed in docs/DEVELOPMENT.md elsewhere;
 3. adds "Def Jam Vendetta" to your applications menu.
@@ -85,7 +86,8 @@ a switch for each.
 
 - Does it build, and does it start? If not, that is the most useful report of all.
 - Menus, Battle mode fights on each stage, Survival, the tutorial movies.
-- Story mode, saving and loading, and two players. These are barely tested.
+- Story mode, including saving its progress, and two players. These are barely tested. (Saving and loading a
+  user in Battle mode has been checked and works; saves are in `disc/mc0/`.)
 - Controllers other than PlayStation-style and 8BitDo pads.
 - Resolution steps, widescreen and 4:3, fullscreen and windowed.
 - Sound: music, effects, crowd, movie audio.

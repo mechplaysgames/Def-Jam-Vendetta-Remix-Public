@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: How to test and what is already known
+    url: https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/blob/main/TESTING.md
+    about: Please look at the known issues first.

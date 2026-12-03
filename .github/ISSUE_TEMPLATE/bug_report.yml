@@ -1,0 +1,61 @@
+name: Problem report
+description: Something does not work, looks wrong, sounds wrong or runs slowly
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing. **Do not attach or link game files** (disc images, textures, movies, saves).
+        Screenshots and the log files named below are fine.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw or heard, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: where
+    attributes:
+      label: Where in the game
+      description: Mode, stage, fighters, and what you did just before. Does it happen every time?
+      placeholder: "Battle mode, Da Bridge, Briggs vs Spider, about a minute in. Happens every time."
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Linux system
+      placeholder: "Bazzite 43, Fedora 43, Ubuntu 24.04, SteamOS 3.7 ..."
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card and driver
+      placeholder: "NVIDIA RTX 4090, driver 580; AMD RX 7800 XT, Mesa 25.2 ..."
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed it
+      options:
+        - Ready-made program from the release page
+        - install.sh, which downloaded the ready-made program
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: settings
+    attributes:
+      label: Settings
+      description: Resolution step, aspect, and which extras were on (hi-res images, hi-res movies, 60 fps movies).
+      placeholder: "4K, 16:9, no extras"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log files
+      description: >
+        Drag `run.log` from the game folder here (it is replaced on every start, so take it right after the problem).
+        If the game closed by itself, add `crash.log` too. For install problems add `install.log`.

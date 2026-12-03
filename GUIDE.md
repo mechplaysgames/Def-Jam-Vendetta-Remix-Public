@@ -122,6 +122,15 @@ tools/movies/remake_all.sh     # re-make any movie not done yet
 tools/movies/smooth_all.sh     # make 60 fps versions of any movie without one
 ```
 
+## Saving
+
+The game saves by itself to a memory card kept in the folder `disc/mc0/`, the same way it did on the PS2.
+
+- Make a user in **User Setup** (press Start on that screen) and pick it before you play.
+- A new user is written to the card after its first finished match, not when you create it. If you quit before
+  then, the user is gone.
+- To back up your saves, copy the folder `disc/mc0/` somewhere safe. To restore them, copy it back.
+
 ## If something goes wrong
 
 | What you see | What to do |
@@ -138,8 +147,8 @@ tools/movies/smooth_all.sh     # make 60 fps versions of any movie without one
 
 | Item | What it is | Safe to delete? |
 |---|---|---|
-| `iso/`, `disc/` | Your copy of the game disc | No, the game needs both |
-| `mc0/`, `mc1/` | Memory cards with your saves | No |
+| `iso/`, `disc/` | Your copy of the game disc, and inside `disc/` your saves | No, the game needs both |
+| `disc/mc0/` | The memory card with your saves | No |
 | `movies_hd/` | Re-made movies | Only if you want the originals back for good |
 | `textures_hd/` | Hi-res images | Only if you want the originals back for good |
 | `textures_dump/` | Captured images, the input for upscaling | Yes, after upscaling |

@@ -3,12 +3,18 @@
 **Def Jam Vendetta** (PlayStation 2, USA, SLUS-20639) recompiled to run natively on Linux, with no emulator.
 Built with [PS2Recomp](https://github.com/ran-j/PS2Recomp).
 
-> **You need your own copy of the game disc.** No game code, art, sound or video is included here.
+> **You need your own copy of the game disc.** None of the game's files are included here.
 
-**Status: early test build.** Battle mode plays at full speed on the machine it was developed on. Story mode,
-saving and two players are barely tested. Reports are welcome; see [TESTING.md](TESTING.md).
+**Status: early test build.** Battle mode plays at full speed on the machine it was developed on, and saving
+and loading a user works there. Story mode and two players are barely tested. Reports are welcome; see
+[TESTING.md](TESTING.md).
 
 ## What you get
+
+| | | |
+|---|---|---|
+| ![A fight at 4K in widescreen](docs/screenshots/fight.jpg) | ![Close-up during a fight](docs/screenshots/closeup.jpg) | ![The in-game settings panel](docs/screenshots/settings.jpg) |
+
 
 - Runs natively at 60 fps, drawn at up to 4K and beyond, in 16:9 widescreen or the original 4:3
 - A launcher, and an in-game settings panel (F1, or both sticks pressed in on a controller)
@@ -22,7 +28,7 @@ saving and two players are barely tested. Reports are welcome; see [TESTING.md](
 You need 64-bit Linux, a graphics card with OpenGL 4.5, about 10 GB of free space, and your disc dumped as an
 `.iso` or `.chd` file.
 
-**The easy way (Bazzite, Fedora 43 or newer):**
+**The easy way** (most Linux systems from 2022 on: Ubuntu 22.04, Debian 12, Fedora 36, Bazzite, SteamOS 3.5, or newer):
 
 1. Download `defjam-vendetta-linux-x86_64.tar.gz` from the
    [release page](https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/releases) and unpack it anywhere.
@@ -40,7 +46,7 @@ cd Def-Jam-Vendetta-Remix-Public
 ```
 
 The installer extracts your disc, downloads the ready-made game program if your system can run it, and adds
-**Def Jam Vendetta** to your applications menu. On systems older than Fedora 43 it builds the game from source
+**Def Jam Vendetta** to your applications menu. On older systems it builds the game from source
 instead, which takes 10 to 30 minutes and may first ask you to install build tools.
 
 ## Using it
@@ -56,8 +62,9 @@ of graphics-card time, so it is best left overnight.
 
 ## Known issues
 
-- Only tested on Bazzite with an NVIDIA card. Other distributions and AMD or Intel cards are untested.
-- Story mode, saving and two players are barely tested.
+- Only tested on Bazzite with an NVIDIA card. The ready-made program is built to run on other distributions
+  (glibc 2.35 or newer), but that and AMD or Intel cards are untested.
+- Story mode (including saving its progress) and two players are barely tested.
 - The highest resolution step drops below full speed on the Da Bridge stage.
 - The in-game settings panel does not pause the game.
 - The game once closed by itself during a fight, and the cause is not found. If it happens, please send `crash.log`.

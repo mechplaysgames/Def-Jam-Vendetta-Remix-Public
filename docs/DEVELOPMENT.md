@@ -352,9 +352,23 @@ calls after a disc sector is read), `PS2X_AUDIO_DUMP=1` (SPU2 output and host ou
 `PS2X_SPU2_STATS=1` (mix clipping, voices, volumes), `PS2X_TIMER_TRACE=1` (EE timer setup), interrupt
 rates on the perf line, `PS2X_MOVIE_RATE_TEST=1` (diagnostic only).
 
-Known issues: story mode, saves and two players are untested. Fixed earlier: the crowd / DJ speed and the music and
+Known issues: story mode and two players are untested. Saving checked 2026-12-02 in Battle mode: a new user is
+written to `disc/mc0/BASLUS-20639GAMEDATA/user0N` after its first finished match (not on creation) and loads on
+the next start; story-mode saving is untested. Fixed earlier: the crowd / DJ speed and the music and
 fight audio crackle (2026-11-30 timing and audio fixes; fight audio confirmed by ear 2026-12-02), and the fight HUD
 (`zte_patch.py`, TEST.ZTE=0 = no depth test).
+
+## Portable build (the release program)
+
+`bash tools/portable/build_portable.sh`, run on the host, makes the programs that go into the release file. The
+normal build links against the build system's glibc, C++ library and FFmpeg (on the current build box: glibc 2.43, FFmpeg 8),
+so it runs only on systems that new. The portable build compiles the same source tree in an Ubuntu 22.04
+distrobox (`djv-portable`) with GCC 13 from the toolchain PPA, links libstdc++ and libgcc statically, and links a
+static FFmpeg 7.1.1 configured with only the MPEG-1/2 and H.264 decoders (hevc is switched on only because 7.1's
+H.264 SEI code does not link without it). Result, checked 2026-12-02: both programs need only `libc.so.6` and
+`libm.so.6`, newest symbol `GLIBC_2.35`; the game ran 150 s on Bazzite and played the re-made H.264 movies.
+The graphics and X11 libraries are opened at run time by GLFW. Work files are in `~/.cache/djv-portable`
+(FFmpeg cannot be built in a path with spaces); output is `release/portable/`. Not yet run on any other system.
 
 ## Iterating
 - `project/config.toml` — working config: analyzer output + 1,633 pointer-reached entry points
