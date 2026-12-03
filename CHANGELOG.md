@@ -3,6 +3,10 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
+## Unreleased
+
+- The game now pauses while the in-game settings panel is open
+
 ## v0.1.1-test, 2026-12-02
 
 - The ready-made program is now a portable build: it needs only glibc 2.35 or newer (Ubuntu 22.04, Debian 12,

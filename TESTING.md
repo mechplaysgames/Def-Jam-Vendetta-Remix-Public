@@ -95,7 +95,6 @@ a switch for each.
 ## Known issues
 
 - The top resolution step ("4K + smoothest") drops below full speed on the Da Bridge stage.
-- The in-game settings panel does not pause the game.
 - The game once closed by itself during a fight; the cause is not found. If it happens to you, please send
   `crash.log`.
 

@@ -2,12 +2,14 @@
 // F1 or L3+R3 opens a settings panel over the game. Sharpening, the sound-effect filter and fullscreen change at
 // once; resolution, aspect and the hi-res image / movie switches are written to launcher.cfg and take effect
 // after a restart, which the panel can do itself (it starts the same program again with the new settings).
-// While the panel is open the game receives no pad or keyboard input; the game itself keeps running.
+// While the panel is open the game is paused (pause_patch.py: the EE scheduler stops between guest slices and
+// the audio output is silent) and it receives no pad or keyboard input.
 #include <cmath>
 #include <map>
 #include <string>
 #include <vector>
 extern std::atomic<int> g_ps2xSpu2Gauss;              // iop_spu2.cpp (-1: not read yet)
+extern std::atomic<bool> g_ps2xPaused;                // EeScheduler.cpp (pause_patch.py)
 void ps2xGpuSetTexSharp(uint32_t mode, uint32_t cap); // gs_gpu_renderer.cpp
 void ps2xToggleFullscreen();                          // realfullscreen_patch.py
 bool ps2xReadGlfwGamepad(uint16_t &pressedMask, float &lx, float &ly, float &rx, float &ry); // Pad.cpp
@@ -368,6 +370,7 @@ void ps2xMenuUpdate()
         }
     }
     g_ps2xMenuBlock.store(m.open || t < m.blockUntil, std::memory_order_relaxed);
+    g_ps2xPaused.store(m.open, std::memory_order_relaxed);
 }
 
 // Main thread, inside BeginDrawing / EndDrawing, after the game picture.
@@ -447,7 +450,7 @@ void ps2xMenuDraw()
     }
     const float fy = rowY0 + MiCount * rowH + 14.0f * u;
     const char *help1 = "D-pad / arrows: choose and change     Cross / Enter: select     Circle / Backspace / F1: close";
-    const char *help2 = "*  takes effect after a restart.     The game keeps running behind this panel: pause it first.";
+    const char *help2 = "*  takes effect after a restart.     The game is paused while this panel is open.";
     ps2xMenuText(help1, (sw - ps2xMenuTextWidth(help1, 22.0f * u)) * 0.5f, fy, 22.0f * u, Color{215, 215, 220, 235});
     ps2xMenuText(help2, (sw - ps2xMenuTextWidth(help2, 20.0f * u)) * 0.5f, fy + 34.0f * u, 20.0f * u, Color{230, 220, 190, 220});
 }

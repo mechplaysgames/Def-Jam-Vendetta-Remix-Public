@@ -56,7 +56,7 @@ Press **F1**, or click both analog sticks in at once (**L3+R3**).
 
 Two things to know:
 
-- The game does not pause behind the panel. Pause a fight first.
+- The game is paused while the panel is open, and carries on where it stopped when you close it.
 - Restart and Quit lose anything you have not saved, so they ask for a second press.
 
 ## The add-ons

@@ -927,23 +927,42 @@ index 67c8184..edf484e 100644
      uint32_t microAddressMask() const;
      int32_t readBranchVi(uint8_t reg) const;
 diff --git a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-index 2ded06e..8c0e374 100644
+index 2ded06e..5e65731 100644
 --- a/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/EeScheduler.cpp
-@@ -1,5 +1,12 @@
+@@ -1,4 +1,14 @@
 +#include <cstdio>
 +#include <atomic>
 +#include <cstdlib>
  #include "runtime/ee_scheduler.h"
- 
++#include <chrono>
++#include <thread>
++std::atomic<bool> g_ps2xPaused{false}; // set while the settings panel is open (pause_patch.py)
++
 +class PS2Runtime;
 +void ps2xFlushDeferredCdCallbacks(PS2Runtime *runtime, uint64_t nowCycle, bool force); // Kernel/Stubs/CD.cpp
 +void ps2xMpegVBlank(PS2Runtime *runtime); // Kernel/Stubs/MPEG.cpp
-+
+ 
  #include "ps2_log.h"
  #include "ps2_runtime_macros.h"
+@@ -161,6 +171,16 @@ void EeScheduler::run()
  
-@@ -251,8 +258,30 @@ void EeScheduler::run()
+     while (!m_stopRequested.load(std::memory_order_acquire))
+     {
++        if (g_ps2xPaused.load(std::memory_order_relaxed))
++        {
++            const auto pauseStart = std::chrono::steady_clock::now();
++            while (g_ps2xPaused.load(std::memory_order_relaxed) && !m_stopRequested.load(std::memory_order_acquire))
++                std::this_thread::sleep_for(std::chrono::milliseconds(4));
++            const auto pausedFor = std::chrono::steady_clock::now() - pauseStart;
++            std::lock_guard<std::mutex> pauseLock(m_eventMutex);
++            for (ScheduledEvent &item : m_deadlines)
++                item.hostDeadline += pausedFor;
++        }
+         processPendingEvents();
+         if (m_stopRequested.load(std::memory_order_acquire))
+         {
+@@ -251,8 +271,30 @@ void EeScheduler::run()
              // Returning from the entry point is a normal exit, but a null call or corrupt $ra lands here too.
              if (running->id > 0)
                  std::cerr << "[EeScheduler] thread " << running->id << " reached pc=0 from branch_pc=0x" << std::hex
@@ -976,7 +995,7 @@ index 2ded06e..8c0e374 100644
              makeDormant(*running);
              m_currentThreadId = 0;
              copyMainContextToRuntime();
-@@ -407,7 +436,18 @@ void EeScheduler::accountCycles(uint32_t cycles) noexcept
+@@ -407,7 +449,18 @@ void EeScheduler::accountCycles(uint32_t cycles) noexcept
  
  void EeScheduler::advanceGuestCycles(uint32_t cycles) noexcept
  {
@@ -996,7 +1015,7 @@ index 2ded06e..8c0e374 100644
      m_eeCycle += elapsed;
      m_pendingEeTimerInterrupts |= m_runtime.memory().advanceEeTimers(elapsed);
      m_iopPendingEeCycles += elapsed;
-@@ -474,6 +514,8 @@ int EeScheduler::createThread(const EeThreadCreateParams &params)
+@@ -474,6 +527,8 @@ int EeScheduler::createThread(const EeThreadCreateParams &params)
      thread.currentPriority = params.priority;
      thread.status = EeThreadStatus::Dormant;
      m_threads.emplace(id, std::move(thread));
@@ -1005,7 +1024,7 @@ index 2ded06e..8c0e374 100644
      publishSnapshot();
      return id;
  }
-@@ -1280,10 +1322,41 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
+@@ -1280,10 +1335,41 @@ int EeScheduler::setIrqCauseEnabled(bool dmac, uint32_t cause, bool enabled)
      return KE_OK;
  }
  
@@ -1047,7 +1066,7 @@ index 2ded06e..8c0e374 100644
      if (cause < 32u && (mask & (1u << cause)) == 0u)
      {
          return;
-@@ -1771,6 +1844,7 @@ void EeScheduler::applyPendingPreemption()
+@@ -1771,6 +1857,7 @@ void EeScheduler::applyPendingPreemption()
  void EeScheduler::processPendingEvents()
  {
      assertExecutor();
@@ -1055,7 +1074,7 @@ index 2ded06e..8c0e374 100644
      processDueDeadlines();
      const uint32_t timerInterrupts = m_pendingEeTimerInterrupts;
      m_pendingEeTimerInterrupts = 0u;
-@@ -1934,6 +2008,13 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1934,6 +2021,13 @@ void EeScheduler::processEvent(const EeEvent &event)
              SET_GPR_U32(&invocation.context, 31, 0u);
              queueInvocation(std::move(invocation));
          }
@@ -1069,7 +1088,7 @@ index 2ded06e..8c0e374 100644
          dispatchIrq(false, 2u);
          break;
      case EeEventType::ExternalWake:
-@@ -1953,6 +2034,7 @@ void EeScheduler::processEvent(const EeEvent &event)
+@@ -1953,6 +2047,7 @@ void EeScheduler::processEvent(const EeEvent &event)
          }
          const EeAlarm alarm = it->second;
          m_alarms.erase(it);
@@ -1077,7 +1096,7 @@ index 2ded06e..8c0e374 100644
          GuestInvocation invocation{};
          invocation.kind = GuestInvocationKind::Alarm;
          invocation.context.pc = alarm.handler;
-@@ -2070,6 +2152,20 @@ void EeScheduler::waitForEvent()
+@@ -2070,6 +2165,20 @@ void EeScheduler::waitForEvent()
          }
      }
  
@@ -3454,7 +3473,7 @@ index 9281d5f..b034e13 100644
          m_backend->UploadImage(data, sizeBytes);
  }
 diff --git a/ps2xRuntime/src/lib/ps2_audio_stream.cpp b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
-index 70af41d..6ed251c 100644
+index 70af41d..3673fac 100644
 --- a/ps2xRuntime/src/lib/ps2_audio_stream.cpp
 +++ b/ps2xRuntime/src/lib/ps2_audio_stream.cpp
 @@ -10,6 +10,70 @@
@@ -3537,7 +3556,23 @@ index 70af41d..6ed251c 100644
      return count;
  }
  
-@@ -135,6 +201,7 @@ namespace
+@@ -111,6 +177,8 @@ size_t Spu2FrameRing::pop(int16_t *out, size_t frames)
+     return produced;
+ }
+ 
++extern std::atomic<bool> g_ps2xPaused; // EeScheduler.cpp (pause_patch.py)
++
+ namespace
+ {
+     constexpr unsigned int kSpu2SampleRate = 48000u;
+@@ -129,12 +197,13 @@ namespace
+     void fillHostAudio(void *buffer, unsigned int frames)
+     {
+         Spu2FrameRing *ring = g_activeRing.load(std::memory_order_acquire);
+-        if (!ring)
++        if (!ring || g_ps2xPaused.load(std::memory_order_relaxed))
+         {
+             std::memset(buffer, 0, static_cast<size_t>(frames) * 2u * sizeof(int16_t));
              return;
          }
          ring->pop(static_cast<int16_t *>(buffer), frames);
@@ -3545,7 +3580,7 @@ index 70af41d..6ed251c 100644
      }
  #endif
  }
-@@ -284,6 +351,7 @@ void Spu2AudioOutput::submit(const int16_t *samples, size_t frames)
+@@ -284,6 +353,7 @@ void Spu2AudioOutput::submit(const int16_t *samples, size_t frames)
      if (m_impl->started)
      {
          g_pushedFrames.fetch_add(frames, std::memory_order_relaxed);
@@ -3815,7 +3850,7 @@ index 8590f14..4c4fb78 100644
      data[3] = static_cast<uint8_t>(btns >> 8);
      return true;
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..b80de86 100644
+index e60e0ba..7bc0c98 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -30,6 +30,173 @@
@@ -4919,7 +4954,7 @@ index e60e0ba..b80de86 100644
          {
              RUNTIME_LOG("[run] window close requested, breaking out of loop");
              requestStop();
-@@ -2584,8 +3558,501 @@ void PS2Runtime::run()
+@@ -2584,8 +3558,505 @@ void PS2Runtime::run()
          m_debugUiShutdownCallback(*this, m_debugUiUserData);
          m_debugUiInitialized = false;
      }
@@ -4945,16 +4980,41 @@ index e60e0ba..b80de86 100644
      RUNTIME_LOG("[run] exiting loop");
  }
 +
++
++// >>> real fullscreen (realfullscreen_patch.py)
++void ps2xToggleFullscreen()
++{
++    static int s_windowW = 0, s_windowH = 0;
++    if (!IsWindowFullscreen())
++    {
++        const int monitor = GetCurrentMonitor();
++        s_windowW = GetScreenWidth();
++        s_windowH = GetScreenHeight();
++        // the monitor's current mode, so entering fullscreen changes no display setting
++        SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
++        ToggleFullscreen();
++    }
++    else
++    {
++        ToggleFullscreen();
++        if (s_windowW > 0 && s_windowH > 0)
++            SetWindowSize(s_windowW, s_windowH);
++    }
++}
++// <<< real fullscreen
++
 +// >>> in-game settings menu (tools/menu/ingame_menu.inc, added by ingamemenu_patch.py)
 +// F1 or L3+R3 opens a settings panel over the game. Sharpening, the sound-effect filter and fullscreen change at
 +// once; resolution, aspect and the hi-res image / movie switches are written to launcher.cfg and take effect
 +// after a restart, which the panel can do itself (it starts the same program again with the new settings).
-+// While the panel is open the game receives no pad or keyboard input; the game itself keeps running.
++// While the panel is open the game is paused (pause_patch.py: the EE scheduler stops between guest slices and
++// the audio output is silent) and it receives no pad or keyboard input.
 +#include <cmath>
 +#include <map>
 +#include <string>
 +#include <vector>
 +extern std::atomic<int> g_ps2xSpu2Gauss;              // iop_spu2.cpp (-1: not read yet)
++extern std::atomic<bool> g_ps2xPaused;                // EeScheduler.cpp (pause_patch.py)
 +void ps2xGpuSetTexSharp(uint32_t mode, uint32_t cap); // gs_gpu_renderer.cpp
 +void ps2xToggleFullscreen();                          // realfullscreen_patch.py
 +bool ps2xReadGlfwGamepad(uint16_t &pressedMask, float &lx, float &ly, float &rx, float &ry); // Pad.cpp
@@ -5315,6 +5375,7 @@ index e60e0ba..b80de86 100644
 +        }
 +    }
 +    g_ps2xMenuBlock.store(m.open || t < m.blockUntil, std::memory_order_relaxed);
++    g_ps2xPaused.store(m.open, std::memory_order_relaxed);
 +}
 +
 +// Main thread, inside BeginDrawing / EndDrawing, after the game picture.
@@ -5394,33 +5455,11 @@ index e60e0ba..b80de86 100644
 +    }
 +    const float fy = rowY0 + MiCount * rowH + 14.0f * u;
 +    const char *help1 = "D-pad / arrows: choose and change     Cross / Enter: select     Circle / Backspace / F1: close";
-+    const char *help2 = "*  takes effect after a restart.     The game keeps running behind this panel: pause it first.";
++    const char *help2 = "*  takes effect after a restart.     The game is paused while this panel is open.";
 +    ps2xMenuText(help1, (sw - ps2xMenuTextWidth(help1, 22.0f * u)) * 0.5f, fy, 22.0f * u, Color{215, 215, 220, 235});
 +    ps2xMenuText(help2, (sw - ps2xMenuTextWidth(help2, 20.0f * u)) * 0.5f, fy + 34.0f * u, 20.0f * u, Color{230, 220, 190, 220});
 +}
 +// <<< in-game settings menu
-+
-+// >>> real fullscreen (realfullscreen_patch.py)
-+void ps2xToggleFullscreen()
-+{
-+    static int s_windowW = 0, s_windowH = 0;
-+    if (!IsWindowFullscreen())
-+    {
-+        const int monitor = GetCurrentMonitor();
-+        s_windowW = GetScreenWidth();
-+        s_windowH = GetScreenHeight();
-+        // the monitor's current mode, so entering fullscreen changes no display setting
-+        SetWindowSize(GetMonitorWidth(monitor), GetMonitorHeight(monitor));
-+        ToggleFullscreen();
-+    }
-+    else
-+    {
-+        ToggleFullscreen();
-+        if (s_windowW > 0 && s_windowH > 0)
-+            SetWindowSize(s_windowW, s_windowH);
-+    }
-+}
-+// <<< real fullscreen
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 index f872edd..e1b4a59 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp

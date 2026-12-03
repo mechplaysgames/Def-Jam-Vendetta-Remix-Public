@@ -116,7 +116,12 @@ In-game settings panel (`tools/menu/ingame_menu.inc`, `ingamemenu_patch.py`): F1
 panel over the game. Fullscreen, sharpening and the sound-effect filter change at once. Resolution, aspect and the
 hi-res image / movie switches are written to `launcher.cfg` (shared with the launcher), marked `*`, and take
 effect after a restart; "Restart game" starts the same program again with the chosen settings (unsaved progress
-is lost). The game gets no pad or keyboard input while the panel is open, but it is not paused.
+is lost). While the panel is open the game is paused and gets no pad or keyboard input (`pause_patch.py`: the EE
+scheduler's executor thread sleeps between guest slices, which also stops the IOP and SPU2 since they are
+advanced from EE cycles; on resume every scheduled host deadline is moved later by the paused time, and the audio
+callback outputs silence meanwhile). Checked 2026-12-02 in a fight: the game clock stopped for the 11.6 s the
+panel was open and ran at 60 again afterwards with no catch-up and no audio underruns. A value changed live
+(sharpening) shows once the game runs again.
 `PS2X_MENU_TEST=<seconds>:<keys>` opens the panel at that time and feeds keys (u d l r, a accept, b back) for checks.
 
 Box art: put your own cover as `launcher_art/cover.png` (or `.jpg`) and the launcher uses it as a slowly drifting
