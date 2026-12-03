@@ -15,8 +15,30 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#if defined(_WIN32)
+// Windows (MinGW-w64). windows.h is kept out of this file because its names collide with raylib's; the one
+// thing that needs it, the file chooser, is in launcher_win.cpp.
+#include <direct.h>
+#include <fstream>
+#include <io.h>
+#include <process.h>
+#include <stdlib.h>
+std::string ps2xWinChooseDisc(); // launcher_win.cpp: the standard "Open" box; empty if cancelled
+extern "C" __declspec(dllimport) int __stdcall CreateHardLinkA(const char *newName, const char *existingName, void *security);
+static inline int ps2xSetEnv(const char *name, const char *value, int overwrite)
+{
+    if (!overwrite && std::getenv(name))
+        return 0;
+    return _putenv_s(name, value);
+}
+static inline int ps2xUnsetEnv(const char *name) { return _putenv_s(name, ""); }
+#define setenv ps2xSetEnv
+#define unsetenv ps2xUnsetEnv
+#define chdir _chdir
+#else
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 namespace
 {
@@ -66,7 +88,18 @@ namespace
     const char *kPromptEnv[] = {"", "xbox", "switch"};
     const char *kRendererNames[] = {"GPU (OpenGL 4.5)", "Software"};
     const char *kIso = "iso/Def Jam - Vendetta (USA).iso";
+#if defined(_WIN32)
+    const char *kSubtitle = "RECOMPILED FOR WINDOWS";
+    const char *kDiscTypes = ".iso"; // .chd is not supported on Windows yet
+#else
+    const char *kSubtitle = "RECOMPILED FOR LINUX";
+    const char *kDiscTypes = ".iso or .chd";
+#endif
+#if defined(_WIN32)
+    const char *kGame = "ps2EntryRunner.exe"; // the Windows package is one flat folder
+#else
     const char *kGame = "tools/PS2Recomp/out/build/ps2xRuntime/ps2EntryRunner";
+#endif
     const char *kElf = "disc/SLUS_206.39";
 
     // Resolution row: each step named by the screen it fully covers. The game is drawn at 512 x 448 times the
@@ -115,7 +148,7 @@ namespace
             return size == kIsoBytes;
         if (hasExt(path, ".chd"))
         {
-            const std::string name = lower(path.substr(path.find_last_of('/') + 1));
+            const std::string name = lower(path.substr(path.find_last_of("/\\") + 1));
             return size > 500000000LL && (name.find("def jam") != std::string::npos || name.find("defjam") != std::string::npos ||
                                           name.find("vendetta") != std::string::npos || name.find("slus-20639") != std::string::npos ||
                                           name.find("slus_206") != std::string::npos);
@@ -131,6 +164,41 @@ namespace
         std::string foundChd; // a .chd with the game's name: used only if no ISO turns up (it needs converting)
     };
 
+    // What a path is. Folder links are not reported as folders, so the search never follows them.
+    struct PathInfo
+    {
+        bool dir = false, file = false;
+        long long size = 0;
+    };
+
+    bool pathInfo(const std::string &path, PathInfo &out)
+    {
+#if defined(_WIN32)
+        struct _stat64 sb; // the plain stat has a 32-bit size here, too small for a disc image
+        if (_stat64(path.c_str(), &sb) != 0)
+            return false;
+        out.dir = (sb.st_mode & _S_IFDIR) != 0;
+        out.file = (sb.st_mode & _S_IFREG) != 0;
+        out.size = static_cast<long long>(sb.st_size);
+        return true;
+#else
+        struct stat sb;
+        if (lstat(path.c_str(), &sb) != 0)
+            return false;
+        out.dir = S_ISDIR(sb.st_mode);
+        if (S_ISREG(sb.st_mode) || S_ISLNK(sb.st_mode))
+        {
+            struct stat target;
+            if (stat(path.c_str(), &target) == 0 && S_ISREG(target.st_mode))
+            {
+                out.file = true;
+                out.size = static_cast<long long>(target.st_size);
+            }
+        }
+        return true;
+#endif
+    }
+
     // Depth-limited walk that skips hidden folders and never follows folder links.
     void searchDir(const std::string &dir, int depth, DiscSearch &st)
     {
@@ -142,18 +210,21 @@ namespace
         std::vector<std::string> subdirs;
         while (const dirent *e = readdir(d))
         {
-            if (e->d_name[0] == '.')
+            if (e->d_name[0] == '.' || e->d_name[0] == '$')
                 continue;
+#if defined(_WIN32)
+            if (depth <= 1 && (!strcmp(e->d_name, "Windows") || !strncmp(e->d_name, "Program", 7) || !strcmp(e->d_name, "AppData")))
+                continue; // system folders: large, and never where a disc image is kept
+#endif
             const std::string path = dir + "/" + e->d_name;
-            struct stat sb;
-            if (lstat(path.c_str(), &sb) != 0)
+            PathInfo info;
+            if (!pathInfo(path, info))
                 continue;
-            if (S_ISDIR(sb.st_mode))
+            if (info.dir)
                 subdirs.push_back(path);
-            else if ((S_ISREG(sb.st_mode) || S_ISLNK(sb.st_mode)) && (hasExt(path, ".iso") || hasExt(path, ".chd")))
+            else if (info.file && (hasExt(path, ".iso") || hasExt(path, ".chd")))
             {
-                struct stat target;
-                if (stat(path.c_str(), &target) == 0 && S_ISREG(target.st_mode) && looksLikeDisc(path, static_cast<long long>(target.st_size)))
+                if (looksLikeDisc(path, info.size))
                 {
                     if (hasExt(path, ".iso"))
                     {
@@ -176,7 +247,12 @@ namespace
         std::string found;             // disc file the search or the file chooser came up with
         std::string note;              // one line for the user (progress, or why it stopped)
         std::atomic<bool> searching{false}, choosing{false};
+#if defined(_WIN32)
+        int pid = -1;                  // 1 while the setup thread runs
+        std::atomic<bool> done{false}; // set by the setup thread when it has finished
+#else
         pid_t pid = -1;                // install.sh while it runs
+#endif
         bool failed = false;
         double nextPoll = 0.0;
     };
@@ -189,12 +265,30 @@ namespace
             DiscSearch st;
             st.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(12);
             std::vector<std::string> roots;
+#if defined(_WIN32)
+            if (const char *home = std::getenv("USERPROFILE"))
+            {
+                std::string h(home);
+                for (char &c : h)
+                    if (c == '\\')
+                        c = '/';
+                roots.push_back(h);
+            }
+            for (char drive = 'C'; drive <= 'Z'; ++drive)
+            {
+                PathInfo info;
+                const std::string root = std::string(1, drive) + ":";
+                if (pathInfo(root + "/", info) && info.dir)
+                    roots.push_back(root);
+            }
+#else
             if (const char *home = std::getenv("HOME"))
                 roots.push_back(home);
             if (const char *user = std::getenv("USER"))
                 roots.push_back(std::string("/run/media/") + user);
             roots.push_back("/media");
             roots.push_back("/mnt");
+#endif
             for (const std::string &root : roots)
                 searchDir(root, 0, st);
             {
@@ -213,6 +307,12 @@ namespace
             return;
         std::thread([&su]
         {
+#if defined(_WIN32)
+            std::string out = ps2xWinChooseDisc();
+            for (char &c : out)
+                if (c == '\\')
+                    c = '/';
+#else
             const char *cmd =
                 "if command -v kdialog >/dev/null 2>&1; then kdialog --title 'Choose your Def Jam Vendetta disc file' "
                 "--getopenfilename \"$HOME\" 'Disc images (*.iso *.chd *.ISO *.CHD)' 2>/dev/null; "
@@ -228,6 +328,7 @@ namespace
             }
             while (!out.empty() && (out.back() == '\n' || out.back() == '\r'))
                 out.pop_back();
+#endif
             {
                 std::lock_guard<std::mutex> g(su.lock);
                 if (out == "NOCHOOSER")
@@ -244,6 +345,189 @@ namespace
 
     // install.sh links the disc file, extracts it, fetches or builds the game program if it is missing and adds
     // the menu shortcut. Its output goes to install.log; the last line is shown while it runs.
+#if defined(_WIN32)
+    // Windows has no shell or Python to hand the work to, so the disc setup is done here: check the ISO, put it
+    // in iso/ (a hard link when it is on the same drive, otherwise a copy) and extract its files into disc/.
+    // Progress goes to install.log as "==> ..." lines, which the window shows like install.sh's on Linux.
+    void setupLog(const std::string &line)
+    {
+        if (FILE *f = std::fopen("install.log", "a"))
+        {
+            std::fprintf(f, "==> %s\n", line.c_str());
+            std::fclose(f);
+        }
+    }
+
+    unsigned rd32(const unsigned char *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | (static_cast<unsigned>(p[3]) << 24); }
+
+    // ISO9660 directory walk (same logic as tools/chd2iso/isoextract.py).
+    bool isoWalk(FILE *iso, unsigned blk, unsigned lba, unsigned size, const std::string &out, int &files, int depth)
+    {
+        if (depth > 16 || size > (64u << 20))
+            return false;
+        std::vector<unsigned char> data(size);
+        if (_fseeki64(iso, static_cast<long long>(lba) * blk, SEEK_SET) != 0 || std::fread(data.data(), 1, size, iso) != size)
+            return false;
+        std::vector<unsigned char> chunk(1u << 22);
+        size_t i = 0;
+        while (i < data.size())
+        {
+            const unsigned len = data[i];
+            if (len == 0) // records do not cross sector boundaries
+            {
+                i = (i / blk + 1) * blk;
+                continue;
+            }
+            if (i + len > data.size() || len < 34)
+                return false;
+            const unsigned char *rec = &data[i];
+            i += len;
+            const unsigned elba = rd32(rec + 2), esz = rd32(rec + 10), flags = rec[25], nl = rec[32];
+            if (33 + nl > len || (nl == 1 && rec[33] <= 1))
+                continue;
+            std::string name(reinterpret_cast<const char *>(rec + 33), nl);
+            const size_t semi = name.find(';');
+            if (semi != std::string::npos)
+                name.resize(semi);
+            while (!name.empty() && name.back() == '.')
+                name.pop_back();
+            if (name.empty() || name.find_first_of("/\\:") != std::string::npos || name == "..")
+                continue;
+            const std::string path = out + "/" + name;
+            if (flags & 2)
+            {
+                _mkdir(path.c_str());
+                if (!isoWalk(iso, blk, elba, esz, path, files, depth + 1))
+                    return false;
+            }
+            else
+            {
+                FILE *o = std::fopen(path.c_str(), "wb");
+                if (!o || _fseeki64(iso, static_cast<long long>(elba) * blk, SEEK_SET) != 0)
+                {
+                    if (o)
+                        std::fclose(o);
+                    return false;
+                }
+                unsigned left = esz;
+                bool ok = true;
+                while (left && ok)
+                {
+                    const size_t want = left < chunk.size() ? left : chunk.size();
+                    ok = std::fread(chunk.data(), 1, want, iso) == want && std::fwrite(chunk.data(), 1, want, o) == want;
+                    left -= static_cast<unsigned>(want);
+                }
+                std::fclose(o);
+                if (!ok)
+                    return false;
+                if (++files % 200 == 0)
+                    setupLog("Extracting the disc: " + std::to_string(files) + " files");
+            }
+        }
+        return true;
+    }
+
+    bool winSetup(const std::string &disc)
+    {
+        if (disc.empty())
+        {
+            setupLog("Choose your disc file first");
+            return false;
+        }
+        if (!hasExt(disc, ".iso"))
+        {
+            setupLog("On Windows the disc must be an .iso file for now (.chd is not supported yet)");
+            return false;
+        }
+        PathInfo info;
+        if (!pathInfo(disc, info) || !info.file)
+        {
+            setupLog("Cannot open the disc file");
+            return false;
+        }
+        if (info.size != kIsoBytes)
+        {
+            setupLog("This is not the USA disc (SLUS-20639): the ISO should be exactly 2,216,034,304 bytes");
+            return false;
+        }
+        _mkdir("iso");
+        PathInfo have;
+        if (!(pathInfo(kIso, have) && have.file && have.size == kIsoBytes))
+        {
+            std::remove(kIso);
+            setupLog("Placing the disc image in the game folder");
+            if (!CreateHardLinkA(kIso, disc.c_str(), nullptr))
+            {
+                FILE *in = std::fopen(disc.c_str(), "rb");
+                FILE *out = std::fopen((std::string(kIso) + ".part").c_str(), "wb");
+                std::vector<unsigned char> buf(1u << 23);
+                long long done = 0;
+                bool ok = in && out;
+                int lastPct = -1;
+                while (ok && done < kIsoBytes)
+                {
+                    const size_t n = std::fread(buf.data(), 1, buf.size(), in);
+                    if (n == 0)
+                        break;
+                    ok = std::fwrite(buf.data(), 1, n, out) == n;
+                    done += static_cast<long long>(n);
+                    const int pct = static_cast<int>(done * 100 / kIsoBytes);
+                    if (pct / 5 != lastPct / 5)
+                        setupLog("Copying the disc image: " + std::to_string(lastPct = pct) + "%");
+                }
+                if (in)
+                    std::fclose(in);
+                if (out)
+                    std::fclose(out);
+                if (!ok || done != kIsoBytes || std::rename((std::string(kIso) + ".part").c_str(), kIso) != 0)
+                {
+                    std::remove((std::string(kIso) + ".part").c_str());
+                    setupLog("Copying the disc image failed (is there 5 GB of free space?)");
+                    return false;
+                }
+            }
+        }
+        setupLog("Extracting the disc");
+        FILE *iso = std::fopen(kIso, "rb");
+        unsigned char pvd[2048];
+        if (!iso || _fseeki64(iso, 16 * 2048, SEEK_SET) != 0 || std::fread(pvd, 1, sizeof(pvd), iso) != sizeof(pvd) ||
+            pvd[0] != 1 || std::memcmp(pvd + 1, "CD001", 5) != 0)
+        {
+            if (iso)
+                std::fclose(iso);
+            setupLog("The disc image could not be read");
+            return false;
+        }
+        const unsigned blk = pvd[128] | (pvd[129] << 8);
+        _mkdir("disc");
+        int files = 0;
+        const bool ok = blk >= 512 && isoWalk(iso, blk, rd32(pvd + 156 + 2), rd32(pvd + 156 + 10), "disc", files, 0);
+        std::fclose(iso);
+        if (!ok || !FileExists(kElf))
+        {
+            setupLog("Extracting the disc failed (is there 3 GB of free space?)");
+            return false;
+        }
+        setupLog("Disc ready: " + std::to_string(files) + " files");
+        return true;
+    }
+
+    void startInstall(Setup &su, const std::string &disc)
+    {
+        if (su.pid > 0)
+            return;
+        su.failed = false;
+        su.note = "Starting...";
+        su.done = false;
+        su.pid = 1;
+        std::remove("install.log");
+        std::thread([&su, disc]
+        {
+            winSetup(disc);
+            su.done = true;
+        }).detach();
+    }
+#else
     void startInstall(Setup &su, const std::string &disc)
     {
         if (su.pid > 0)
@@ -267,6 +551,7 @@ namespace
         }
         su.pid = pid;
     }
+#endif
 
     std::string lastLogLine()
     {
@@ -298,12 +583,22 @@ namespace
 
     std::string gameDir()
     {
+#if defined(_WIN32)
+        char *self = nullptr;
+        if (_get_pgmptr(&self) != 0 || !self)
+            return ".";
+        std::string path(self);
+        for (char &c : path)
+            if (c == '\\')
+                c = '/';
+#else
         char buf[4096];
         const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
         if (n <= 0)
             return ".";
         buf[n] = 0;
         std::string path(buf);
+#endif
         const size_t slash = path.find_last_of('/');
         return slash == std::string::npos ? "." : path.substr(0, slash);
     }
@@ -369,6 +664,10 @@ namespace
             "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
             "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+            "C:/Windows/Fonts/segoeuib.ttf",
+            "C:/Windows/Fonts/arialbd.ttf",
+            "C:/Windows/Fonts/tahomabd.ttf",
+            "C:/Windows/Fonts/verdanab.ttf",
         };
         static const char *kItalic[] = {
             "/usr/share/fonts/google-noto/NotoSans-BlackItalic.ttf",
@@ -378,6 +677,9 @@ namespace
             "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-BoldOblique.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
             "/usr/share/fonts/TTF/DejaVuSans-BoldOblique.ttf",
+            "C:/Windows/Fonts/segoeuiz.ttf",
+            "C:/Windows/Fonts/arialbi.ttf",
+            "C:/Windows/Fonts/verdanaz.ttf",
         };
         if (italic)
             for (const char *path : kItalic)
@@ -472,6 +774,20 @@ namespace
         if (s.prompts) setenv("PS2X_PROMPTS", kPromptEnv[s.prompts], 1); else unsetenv("PS2X_PROMPTS");
         if (s.sfxgauss) setenv("PS2X_SPU2_INTERP", "gauss", 1); else unsetenv("PS2X_SPU2_INTERP");
         if (s.capture && s.renderer == 0) setenv("PS2X_TEX_DUMP", "1", 1); else unsetenv("PS2X_TEX_DUMP");
+#if defined(_WIN32)
+        // The game inherits this program's output files, so its messages land in run.log. Windows joins the
+        // arguments into one command line without quoting them, so they are quoted here.
+        const int log = _open("run.log", _O_WRONLY | _O_CREAT | _O_TRUNC, _S_IREAD | _S_IWRITE);
+        if (log >= 0)
+        {
+            _dup2(log, 1);
+            _dup2(log, 2);
+            _close(log);
+        }
+        const std::string a0 = std::string("\"") + kGame + "\"", a1 = std::string("\"") + kElf + "\"";
+        if (_spawnl(_P_NOWAIT, kGame, a0.c_str(), a1.c_str(), static_cast<char *>(nullptr)) != -1)
+            std::exit(0);
+#else
         const int log = open("run.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (log >= 0)
         {
@@ -480,6 +796,7 @@ namespace
             close(log);
         }
         execl(kGame, kGame, kElf, static_cast<char *>(nullptr));
+#endif
         std::perror("launch failed");
         std::exit(1);
     }
@@ -490,6 +807,17 @@ int main(int argc, char **argv)
     const std::string dir = gameDir();
     if (chdir(dir.c_str()) != 0)
         return 1;
+#if defined(_WIN32)
+    if (argc >= 3 && !std::strcmp(argv[1], "--setup")) // disc setup without the window; progress in install.log
+    {
+        std::remove("install.log");
+        std::string disc(argv[2]);
+        for (char &c : disc)
+            if (c == '\\')
+                c = '/';
+        return winSetup(disc) ? 0 : 1;
+    }
+#endif
     const char *selfTest = argc >= 3 && !std::strcmp(argv[1], "--selftest") ? argv[2] : nullptr;
     const bool selfTestExtras = selfTest && argc >= 4 && !std::strcmp(argv[3], "extras");
 
@@ -583,8 +911,13 @@ int main(int argc, char **argv)
         {
             if (setup.pid > 0)
             {
+#if defined(_WIN32)
+                const bool finished = setup.done.load();
+#else
                 int status = 0;
-                if (waitpid(setup.pid, &status, WNOHANG) == setup.pid)
+                const bool finished = waitpid(setup.pid, &status, WNOHANG) == setup.pid;
+#endif
+                if (finished)
                 {
                     setup.pid = -1;
                     haveGame = FileExists(kGame);
@@ -621,7 +954,7 @@ int main(int argc, char **argv)
                             setup.failed = false;
                         }
                         else
-                            setup.note = "That is not an .iso or .chd file";
+                            setup.note = std::string("That is not an ") + kDiscTypes + " file";
                     }
                     UnloadDroppedFiles(dropped);
                 }
@@ -699,7 +1032,15 @@ int main(int argc, char **argv)
         else if (accept && cur == Play && !selfTest && !setupBusy)
         {
             if (!needDisc)
+#if defined(_WIN32)
+            {
+                // the Windows package carries the game program; nothing to fetch, so only say what is wrong
+                std::lock_guard<std::mutex> g(setup.lock);
+                setup.note = "ps2EntryRunner.exe is missing";
+            }
+#else
                 startInstall(setup, "");            // disc is here, the game program is not
+#endif
             else if (!foundDisc.empty())
                 startInstall(setup, foundDisc);
             else
@@ -760,12 +1101,12 @@ int main(int argc, char **argv)
         const float tx = 480.0f + 16.0f - textWidth(titleFont, title, titleSize) / 2.0f;
         text(titleFont, title, tx + 4.0f, 76.0f + 4.0f, titleSize, Color{150, 10, 16, 255});
         text(titleFont, title, tx, 76.0f, titleSize, Color{245, 245, 248, 255});
-        const char *sub = "RECOMPILED FOR LINUX";
+        const char *sub = kSubtitle;
         text(uiFont, sub, 480.0f - textWidth(uiFont, sub, 20.0f) / 2.0f, 192.0f, 20.0f, Color{240, 200, 60, 255});
         }
         else
         {
-            const char *sub = "RECOMPILED FOR LINUX";
+            const char *sub = kSubtitle;
             text(uiFont, sub, 548.0f + 186.0f - textWidth(uiFont, sub, 18.0f) / 2.0f, 150.0f, 18.0f, Color{240, 200, 60, 255});
         }
 
@@ -884,18 +1225,22 @@ int main(int argc, char **argv)
             else if (!needDisc)
             {
                 line1 = "Your disc is ready. The game program is missing.";
+#if defined(_WIN32)
+                line2 = "Download the Windows package again: ps2EntryRunner.exe belongs next to DefJamLauncher.exe";
+#else
                 line2 = "Enter: download it (or build it if this system needs that)";
+#endif
             }
             else if (!foundDisc.empty())
             {
                 line1 = "Found: " + foundDisc;
-                line2 = "Enter: use this file     O: choose another     or drag an .iso / .chd onto this window";
+                line2 = std::string("Enter: use this file     O: choose another     or drag an ") + kDiscTypes + " file onto this window";
             }
             else
             {
                 line1 = !setupNote.empty() ? setupNote : (setup.searching ? "Looking for your Def Jam Vendetta disc file on this computer..."
                                                                           : "No disc file found on this computer.");
-                line2 = "Drag your .iso or .chd onto this window, or press Enter to choose it";
+                line2 = std::string("Drag your ") + kDiscTypes + " file onto this window, or press Enter to choose it";
             }
             while (line1.size() > 24 && textWidth(uiFont, line1.c_str(), 16.0f) > 920.0f) // keep the end: the file name
                 line1 = "..." + line1.substr(line1.size() > 12 ? 9 : 0);

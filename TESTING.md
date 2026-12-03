@@ -92,6 +92,13 @@ a switch for each.
 - Resolution steps, widescreen and 4:3, fullscreen and windowed.
 - Sound: music, effects, crowd, movie audio.
 
+## Windows
+
+The Windows build is a separate download, `defjam-vendetta-windows-x86_64.zip`. Its own instructions are in
+`README-WINDOWS.txt` inside the zip. The main question for Windows testers: does a fight hold full speed? Under
+Proton on Linux fights ran at about 50 frames per second with crackling sound, and we do not yet know whether a
+real Windows PC does the same. Please report your Windows version and graphics card, with `run.log`.
+
 ## Known issues
 
 - The top resolution step ("4K + smoothest") drops below full speed on the Da Bridge stage.
@@ -102,7 +109,7 @@ a switch for each.
 
 Open an issue on this repository and include:
 
-- your distribution, graphics card and driver version;
+- your distribution (or Windows version), graphics card and driver version;
 - what you did and what happened, with a screenshot if it is a picture problem;
 - `run.log` from the game folder (it is replaced on every start, so copy it right away);
 - `crash.log` if there is one;

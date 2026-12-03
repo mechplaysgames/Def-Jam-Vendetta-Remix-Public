@@ -1,0 +1,37 @@
+THIRD-PARTY SOFTWARE IN THE WINDOWS PACKAGE
+===========================================
+
+The game and launcher (DefJamLauncher.exe, ps2EntryRunner.exe) are licensed
+under the GNU GPL, version 3: see LICENSE. Source:
+https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public
+
+Def Jam Vendetta is (c) Electronic Arts / AKI Corporation. This project is not
+affiliated with or endorsed by them, and contains none of the game's files.
+
+
+Built into the programs
+-----------------------
+- PS2Recomp (GPL-3.0), https://github.com/ran-j/PS2Recomp
+- raylib 5.5 (zlib license), https://github.com/raysan5/raylib
+  including GLFW (zlib license) and miniaudio (public domain / MIT-0)
+- The MinGW-w64 runtime and the GCC runtime libraries, linked in under their
+  own permissive licenses and the GCC Runtime Library Exception
+
+
+DLLs shipped beside the game
+----------------------------
+These come unchanged from the "n7.1-241205 lgpl-amd64-shared" release of
+https://github.com/System233/ffmpeg-msvc-prebuilt
+
+- avcodec-61.dll, avutil-59.dll, swresample-5.dll, swscale-8.dll:
+  FFmpeg 7.1, GNU LGPL version 2.1 or later. Source:
+  https://ffmpeg.org/releases/ffmpeg-7.1.tar.xz
+  You may replace these DLLs with your own build of the same FFmpeg
+  version; the game loads them by name.
+- jxl.dll, jxl_cms.dll, jxl_threads.dll: libjxl (BSD 3-Clause)
+- libwebp.dll, libwebpmux.dll, libsharpyuv.dll: libwebp (BSD 3-Clause)
+- brotlicommon.dll, brotlidec.dll, brotlienc.dll: Brotli (MIT)
+- zlib1.dll: zlib (zlib license)
+
+License texts that came with those DLLs, where the release included them,
+are in this folder as ffmpeg-*.

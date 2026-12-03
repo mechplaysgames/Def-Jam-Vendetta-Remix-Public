@@ -363,6 +363,34 @@ the next start; story-mode saving is untested. Fixed earlier: the crowd / DJ spe
 fight audio crackle (2026-11-30 timing and audio fixes; fight audio confirmed by ear 2026-12-02), and the fight HUD
 (`zte_patch.py`, TEST.ZTE=0 = no depth test).
 
+## Windows build (experimental)
+
+Built on Linux with MinGW-w64 (GCC for Windows) in a Fedora distrobox (`djv-win`), work files in
+`~/.cache/djv-win`:
+
+- `bash tools/windows/build_windows.sh` compiles the game (`ps2EntryRunner.exe`) and the launcher
+  (`DefJamLauncher.exe`) into `release/windows/`, then runs them under Proton as a check (`DJV_WIN_NOTEST=1`
+  skips that; `DJV_WIN_CONFIGS` runs several settings in turn; `DJV_WIN_TOOLCHAIN=clang` builds with llvm-mingw).
+- `bash tools/windows/package_windows.sh [test]` writes `release/defjam-vendetta-windows-x86_64.zip` with the
+  DLLs the programs import (read from their import tables: 14 FFmpeg-related DLLs, no Visual C++ runtime), and
+  with `test` unpacks it into a fresh folder, runs the disc setup and starts the game under Proton.
+
+Source changes (`win_patch.py`, nothing changes on Linux): `setenv` / `unsetenv` / `mkdir` mapped to the Windows
+CRT; `timeBeginPeriod(1)` (`PS2X_WIN_TIMER=0` skips it); the per-dispatch history is a plain global instead of
+`thread_local`, which MinGW emulates; without a console the game writes `run.log` itself. The GPU renderer takes
+raylib's window from `glfwGetCurrentContext()` on Windows, since `GetWindowHandle()` is the HWND there. raylib's
+`CloseWindow` / `ShowCursor` clash with user32 at link time; the build links raylib's archive first with those
+names marked undefined. The settings panel restarts through `_execv`; the launcher does the disc setup itself
+(`.iso` only: size check, hard link or copy into `iso/`, ISO9660 extraction into `disc/`), with the Windows file
+box in `launcher_win.cpp` (kept apart because `windows.h` clashes with raylib).
+
+Checked 2026-12-02 under Proton Experimental on Bazzite (RTX 4090): disc setup, the GPU renderer, hi-res
+images and re-made movies, the launcher and the package all work. Fights run at 50 to 54 vsyncs per second with
+audio underruns, against 60 on Linux. Not the cause: timer resolution (54.5 with `timeBeginPeriod(1)`, 53.9
+without), the dispatch-history `thread_local` (already a plain global in both of those runs), the GCC runtime's
+locks (a Clang / libc++ build was slower, 50.6). The EE waits on
+the GS thread about twice as long as on Linux (10 to 14% against 5.5%). Not yet run on real Windows.
+
 ## Portable build (the release program)
 
 `bash tools/portable/build_portable.sh`, run on the host, makes the programs that go into the release file. The

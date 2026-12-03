@@ -37,6 +37,11 @@ You need 64-bit Linux, a graphics card with OpenGL 4.5, about 10 GB of free spac
    `.iso` / `.chd` onto the window, or press Enter to pick it. It extracts the disc (a few minutes) and
    the first row turns into **PLAY**.
 
+**Windows (experimental, first test build):** download `defjam-vendetta-windows-x86_64.zip` from the
+release page, unzip it, open `DefJamLauncher.exe` and give it your `.iso`. Details and what to look for are in
+[tools/windows/README-WINDOWS.txt](tools/windows/README-WINDOWS.txt), which is also inside the zip. It has only
+been run under Proton so far, where fights ran a little slow; reports from real Windows PCs are very welcome.
+
 **From a terminal (any recent Linux):**
 
 ```bash
@@ -62,6 +67,8 @@ of graphics-card time, so it is best left overnight.
 
 ## Known issues
 
+- Windows: only run under Proton so far, where fights ran at about 50 frames per second instead of 60.
+  `.chd` discs and the optional extras are Linux-only for now.
 - Only tested on Bazzite with an NVIDIA card. The ready-made program is built to run on other distributions
   (glibc 2.35 or newer), but that and AMD or Intel cards are untested.
 - Story mode (including saving its progress) and two players are barely tested.

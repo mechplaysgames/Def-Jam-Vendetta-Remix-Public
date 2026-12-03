@@ -87,8 +87,19 @@ void ps2xGpuInitMainThread(void *raylibWindow)
 {
     if (!rendererRequested() || !raylibWindow)
         return;
+#if defined(_WIN32)
+    // On Windows raylib's GetWindowHandle() is the HWND, not the GLFW window. This runs on the main thread with
+    // raylib's context current, so GLFW can tell us the window.
+    GLFWwindow *mainWindow = glfwGetCurrentContext();
+    if (!mainWindow)
+        return;
+#else
     GLFWwindow *mainWindow = static_cast<GLFWwindow *>(raylibWindow);
+#endif
     glfwDefaultWindowHints();
+    // A shared context must be made the same way as the window it shares with (WGL / GLX / EGL); on Windows
+    // raylib's window is not always the default kind, and GLFW then refuses the share.
+    glfwWindowHint(GLFW_CONTEXT_CREATION_API, glfwGetWindowAttrib(mainWindow, GLFW_CONTEXT_CREATION_API));
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
@@ -99,7 +110,8 @@ void ps2xGpuInitMainThread(void *raylibWindow)
     glfwDefaultWindowHints();
     if (!window)
     {
-        std::fprintf(stderr, "[gpu] could not create an OpenGL 4.5 context; using the CPU renderer\n");
+        std::fprintf(stderr, "[gpu] could not create an OpenGL 4.5 context (window context api 0x%x); using the CPU renderer\n",
+                     glfwGetWindowAttrib(mainWindow, GLFW_CONTEXT_CREATION_API));
         return;
     }
     glfwMakeContextCurrent(window);

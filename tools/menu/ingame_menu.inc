@@ -174,6 +174,11 @@ namespace
         unsetenv("PS2X_MENU_TEST");
         unsetenv("PS2X_TEX_DUMP"); // capture is for one run only
         std::vector<std::string> args;
+#if defined(_WIN32)
+        // Windows joins the arguments into one command line without quoting them, so quote each one here.
+        for (int i = 0; i < __argc; ++i)
+            args.push_back(std::string("\"") + __argv[i] + "\"");
+#else
         {
             std::ifstream in("/proc/self/cmdline", std::ios::binary);
             std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -187,14 +192,22 @@ namespace
                 at = end + 1;
             }
         }
+#endif
         std::vector<char *> argv;
         for (std::string &a : args)
             argv.push_back(a.data());
         argv.push_back(nullptr);
         std::fprintf(stderr, "[menu] restarting with the new settings\n");
         std::fflush(nullptr);
+#if defined(_WIN32)
+        char *self = nullptr;
+        _get_pgmptr(&self);
+        if (!args.empty())
+            _execv(self ? self : __argv[0], argv.data());
+#else
         if (!args.empty())
             execv("/proc/self/exe", argv.data());
+#endif
         std::perror("[menu] restart failed");
         std::_Exit(1);
     }
@@ -230,6 +243,10 @@ namespace
             "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
             "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+            "C:/Windows/Fonts/segoeuib.ttf",
+            "C:/Windows/Fonts/arialbd.ttf",
+            "C:/Windows/Fonts/tahomabd.ttf",
+            "C:/Windows/Fonts/verdanab.ttf",
         };
         for (const char *path : kFonts)
             if (FileExists(path))

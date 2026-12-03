@@ -3,8 +3,10 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-## Unreleased
+## v0.2.0-test, 2026-12-02
 
+- First Windows test build: a zip with the launcher and the game. The launcher finds or takes your `.iso` and
+  sets up the disc itself. Only run under Proton so far
 - The game now pauses while the in-game settings panel is open
 
 ## v0.1.1-test, 2026-12-02
