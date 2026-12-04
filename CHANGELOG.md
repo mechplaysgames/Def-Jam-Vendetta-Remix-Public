@@ -3,7 +3,7 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-## Unreleased
+## v0.2.3-test, 2026-12-04
 
 - New look for the launcher: your cover on the left, a solid panel on the right with the PLAY bar, PICTURE and
   SOUND AND FEEL sections (volume and level bars, a vibration strength strip, switches), a short explanation of
@@ -15,6 +15,7 @@ Changes that matter to someone playing or testing. Newest first. Developer detai
   controller as the game controller
 - Fixed: in 16:9 the after-fight summary screen is centred again ("FINAL GRADE" and the grade were pulled
   towards the screen edges like the fight's health bars)
+- The Windows launcher is smaller (its debug information is no longer included)
 
 ## v0.2.2-test, 2026-12-03
 

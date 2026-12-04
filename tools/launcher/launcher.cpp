@@ -53,7 +53,7 @@ static inline int ps2xUnsetEnv(const char *name) { return _putenv_s(name, ""); }
 extern "C" int glfwJoystickIsGamepad(int jid);
 
 #ifndef DJV_VERSION
-#define DJV_VERSION "v0.2.2-test" // shown in the launcher's status bar; update for each release
+#define DJV_VERSION "v0.2.3-test" // shown in the launcher's status bar; update for each release
 #endif
 
 namespace
