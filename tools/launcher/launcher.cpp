@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <fstream>
 #include <functional>
 #include <atomic>
 #include <chrono>
@@ -27,6 +29,7 @@
 #include <process.h>
 #include <stdlib.h>
 std::string ps2xWinChooseDisc(); // launcher_win.cpp: the standard "Open" box; empty if cancelled
+std::string ps2xWinSystemInfo(); // launcher_win.cpp: Windows version, processor and memory, for problem reports
 int ps2xWinRun(const std::string &commandLine, const std::function<void(const std::string &)> &onLine); // launcher_win.cpp
 extern "C" __declspec(dllimport) int __stdcall CreateHardLinkA(const char *newName, const char *existingName, void *security);
 static inline int ps2xSetEnv(const char *name, const char *value, int overwrite)
@@ -40,6 +43,7 @@ static inline int ps2xUnsetEnv(const char *name) { return _putenv_s(name, ""); }
 #define unsetenv ps2xUnsetEnv
 #define chdir _chdir
 #else
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -60,7 +64,12 @@ namespace
         int prompts = 0;    // button prompts: 0 PlayStation (as on the disc), 1 Xbox, 2 Switch (PS2X_PROMPTS)
         int unlock = 0;     // every fighter and stage selectable (PS2X_UNLOCK_ALL)
         int sfxgauss = 0;   // sound-effect voices blended the way the console did (PS2X_SPU2_INTERP=gauss)
-        int rumble = 1;     // controller vibration (PS2X_RUMBLE=0 turns it off)
+        int vibration = 3;  // controller vibration: 0 off, 1 low, 2 medium, 3 full (PS2X_RUMBLE)
+        int musicvol = 100; // music and movie sound, percent (PS2X_VOL_MUSIC)
+        int sfxvol = 100;   // sound effects, percent (PS2X_VOL_SFX)
+        int fps = 0;        // frame-rate counter in the corner (PS2X_FPS_COUNTER)
+        int focuspause = 1; // pause while the game window is in the background (PS2X_FOCUS_PAUSE)
+        int skipintro = 0;  // skip the EA logo and the intro movie (PS2X_SKIP_INTRO)
         int capture = 0;    // save the game's images to textures_dump/ on the next run only (PS2X_TEX_DUMP); not stored
     };
 
@@ -687,6 +696,8 @@ namespace
     {
         if (!FileExists("launcher.cfg") && isSteamDeck())
             applyHandheld(s); // first start on a Steam Deck; the player can change anything afterwards
+        int oldRumble = -1; // "rumble" (on/off) from before the strength setting
+        bool haveVibration = false;
         if (FILE *f = std::fopen("launcher.cfg", "r"))
         {
             char key[64];
@@ -705,7 +716,13 @@ namespace
                 else if (!std::strcmp(key, "sfxgauss")) s.sfxgauss = value;
                 else if (!std::strcmp(key, "prompts")) s.prompts = value;
                 else if (!std::strcmp(key, "unlock")) s.unlock = value;
-                else if (!std::strcmp(key, "rumble")) s.rumble = value;
+                else if (!std::strcmp(key, "rumble")) oldRumble = value;
+                else if (!std::strcmp(key, "vibration")) { s.vibration = value; haveVibration = true; }
+                else if (!std::strcmp(key, "musicvol")) s.musicvol = value;
+                else if (!std::strcmp(key, "sfxvol")) s.sfxvol = value;
+                else if (!std::strcmp(key, "fps")) s.fps = value;
+                else if (!std::strcmp(key, "focuspause")) s.focuspause = value;
+                else if (!std::strcmp(key, "skipintro")) s.skipintro = value;
             }
             std::fclose(f);
         }
@@ -723,7 +740,14 @@ namespace
         s.sfxgauss = s.sfxgauss ? 1 : 0;
         s.prompts = s.prompts < 0 || s.prompts > 2 ? 0 : s.prompts;
         s.unlock = s.unlock ? 1 : 0;
-        s.rumble = s.rumble ? 1 : 0;
+        if (!haveVibration && oldRumble >= 0)
+            s.vibration = oldRumble ? 3 : 0;
+        s.vibration = s.vibration < 0 || s.vibration > 3 ? 3 : s.vibration;
+        s.musicvol = (s.musicvol < 0 ? 0 : (s.musicvol > 100 ? 100 : s.musicvol)) / 10 * 10;
+        s.sfxvol = (s.sfxvol < 0 ? 0 : (s.sfxvol > 100 ? 100 : s.sfxvol)) / 10 * 10;
+        s.fps = s.fps ? 1 : 0;
+        s.focuspause = s.focuspause ? 1 : 0;
+        s.skipintro = s.skipintro ? 1 : 0;
     }
 
     void save(const Settings &s)
@@ -732,9 +756,154 @@ namespace
         {
             std::fprintf(f, "scale=%d\nfullscreen=%d\naspect=%d\nrenderer=%d\nperf=%d\nsharp=%d\n", s.scale, s.fullscreen,
                          s.aspect, s.renderer, s.perf, s.sharp);
-            std::fprintf(f, "texhd=%d\nmoviehd=%d\nmovie60=%d\nsfxgauss=%d\nprompts=%d\nunlock=%d\nrumble=%d\n", s.texhd, s.moviehd, s.movie60, s.sfxgauss, s.prompts, s.unlock, s.rumble);
+            std::fprintf(f, "texhd=%d\nmoviehd=%d\nmovie60=%d\nsfxgauss=%d\nprompts=%d\nunlock=%d\n", s.texhd, s.moviehd, s.movie60, s.sfxgauss, s.prompts, s.unlock);
+            std::fprintf(f, "vibration=%d\nmusicvol=%d\nsfxvol=%d\nfps=%d\nfocuspause=%d\nskipintro=%d\n", s.vibration, s.musicvol, s.sfxvol, s.fps, s.focuspause, s.skipintro);
             std::fclose(f);
         }
+    }
+
+    // ---- "Report a problem": problem_report_<date>.zip with the logs, the settings and a description of the system.
+    // No game files go in: only what the game and the launcher write themselves. The zip is stored (not compressed),
+    // which keeps this small; the files are text and a few MB at most.
+    uint32_t crc32Of(const std::string &data)
+    {
+        static uint32_t table[256];
+        static bool made = false;
+        if (!made)
+        {
+            for (uint32_t i = 0; i < 256; ++i)
+            {
+                uint32_t c = i;
+                for (int k = 0; k < 8; ++k)
+                    c = (c & 1u) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+                table[i] = c;
+            }
+            made = true;
+        }
+        uint32_t c = 0xFFFFFFFFu;
+        for (unsigned char b : data)
+            c = table[(c ^ b) & 0xFFu] ^ (c >> 8);
+        return c ^ 0xFFFFFFFFu;
+    }
+
+    bool writeZip(const std::string &path, const std::vector<std::pair<std::string, std::string>> &files)
+    {
+        FILE *f = std::fopen(path.c_str(), "wb");
+        if (!f)
+            return false;
+        const auto u16 = [f](unsigned v) { const unsigned char b[2] = {(unsigned char)v, (unsigned char)(v >> 8)}; std::fwrite(b, 1, 2, f); };
+        const auto u32 = [f](uint32_t v) { const unsigned char b[4] = {(unsigned char)v, (unsigned char)(v >> 8), (unsigned char)(v >> 16), (unsigned char)(v >> 24)}; std::fwrite(b, 1, 4, f); };
+        const std::time_t now = std::time(nullptr);
+        const std::tm *lt = std::localtime(&now);
+        const unsigned dosTime = (lt->tm_hour << 11) | (lt->tm_min << 5) | (lt->tm_sec / 2);
+        const unsigned dosDate = ((lt->tm_year - 80) << 9) | ((lt->tm_mon + 1) << 5) | lt->tm_mday;
+        std::vector<uint32_t> offsets, crcs;
+        for (const auto &file : files)
+        {
+            offsets.push_back(static_cast<uint32_t>(std::ftell(f)));
+            crcs.push_back(crc32Of(file.second));
+            u32(0x04034b50u); u16(20); u16(0); u16(0); u16(dosTime); u16(dosDate);
+            u32(crcs.back()); u32((uint32_t)file.second.size()); u32((uint32_t)file.second.size());
+            u16((unsigned)file.first.size()); u16(0);
+            std::fwrite(file.first.data(), 1, file.first.size(), f);
+            std::fwrite(file.second.data(), 1, file.second.size(), f);
+        }
+        const uint32_t dirStart = static_cast<uint32_t>(std::ftell(f));
+        for (size_t i = 0; i < files.size(); ++i)
+        {
+            u32(0x02014b50u); u16(20); u16(20); u16(0); u16(0); u16(dosTime); u16(dosDate);
+            u32(crcs[i]); u32((uint32_t)files[i].second.size()); u32((uint32_t)files[i].second.size());
+            u16((unsigned)files[i].first.size()); u16(0); u16(0); u16(0); u16(0); u32(0); u32(offsets[i]);
+            std::fwrite(files[i].first.data(), 1, files[i].first.size(), f);
+        }
+        const uint32_t dirSize = static_cast<uint32_t>(std::ftell(f)) - dirStart;
+        u32(0x06054b50u); u16(0); u16(0); u16((unsigned)files.size()); u16((unsigned)files.size()); u32(dirSize); u32(dirStart); u16(0);
+        const bool ok = std::ferror(f) == 0;
+        std::fclose(f);
+        return ok;
+    }
+
+    // The end of a text file (a long run.log keeps its last `limit` bytes); empty if it is not there.
+    std::string readTail(const char *path, size_t limit)
+    {
+        std::ifstream in(path, std::ios::binary);
+        if (!in)
+            return std::string();
+        std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (all.size() > limit)
+            all = "[... earlier lines left out ...]\n" + all.substr(all.size() - limit);
+        return all;
+    }
+
+    std::string systemDescription()
+    {
+        std::string out;
+        out += std::string("Launcher: ") + kSubtitle + "\n";
+#if defined(_WIN32)
+        out += ps2xWinSystemInfo();
+#else
+        {
+            std::ifstream os("/etc/os-release");
+            std::string line;
+            while (std::getline(os, line))
+                if (line.rfind("PRETTY_NAME=", 0) == 0)
+                    out += "System: " + line.substr(12) + "\n";
+        }
+        struct utsname u{};
+        if (uname(&u) == 0)
+            out += std::string("Kernel: ") + u.sysname + " " + u.release + " " + u.machine + "\n";
+        {
+            std::ifstream cpu("/proc/cpuinfo");
+            std::string line;
+            while (std::getline(cpu, line))
+                if (line.rfind("model name", 0) == 0)
+                {
+                    out += "Processor: " + line.substr(line.find(':') + 2) + "\n";
+                    break;
+                }
+        }
+        {
+            std::ifstream mem("/proc/meminfo");
+            std::string line;
+            if (std::getline(mem, line))
+                out += "Memory: " + line + "\n";
+        }
+        if (const char *desk = std::getenv("XDG_CURRENT_DESKTOP"))
+            out += std::string("Desktop: ") + desk + (std::getenv("WAYLAND_DISPLAY") ? " (Wayland)" : " (X11)") + "\n";
+        out += std::string("Steam Deck: ") + (isSteamDeck() ? "yes" : "no") + "\n";
+#endif
+        // the graphics card, as the game's last run saw it
+        std::ifstream log("run.log", std::ios::binary);
+        std::string line;
+        int found = 0;
+        while (std::getline(log, line) && found < 6)
+            if (line.find("GL: Vendor") != std::string::npos || line.find("GL: Renderer") != std::string::npos ||
+                line.find("GL: Version") != std::string::npos || line.find("(glad ") != std::string::npos)
+            {
+                out += "Graphics: " + line + "\n";
+                ++found;
+            }
+        if (found == 0)
+            out += "Graphics: not known (the game has not been run yet)\n";
+        return out;
+    }
+
+    // Writes the zip next to the launcher; returns its name, or an empty string if it could not be written.
+    std::string makeProblemReport()
+    {
+        char stamp[32];
+        const std::time_t now = std::time(nullptr);
+        std::strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H-%M-%S", std::localtime(&now));
+        const std::string name = std::string("problem_report_") + stamp + ".zip";
+        std::vector<std::pair<std::string, std::string>> files;
+        files.emplace_back("system.txt", systemDescription());
+        for (const char *path : {"run.log", "crash.log", "install.log", "launcher.cfg", "controls.cfg"})
+        {
+            std::string data = readTail(path, 4u << 20);
+            if (!data.empty())
+                files.emplace_back(path, data);
+        }
+        return writeZip(name, files) ? name : std::string();
     }
 
     Font loadFont(int size, bool italic)
@@ -857,7 +1026,12 @@ namespace
         if (s.unlock) setenv("PS2X_UNLOCK_ALL", "1", 1); else unsetenv("PS2X_UNLOCK_ALL");
         if (s.prompts) setenv("PS2X_PROMPTS", kPromptEnv[s.prompts], 1); else unsetenv("PS2X_PROMPTS");
         if (s.sfxgauss) setenv("PS2X_SPU2_INTERP", "gauss", 1); else unsetenv("PS2X_SPU2_INTERP");
-        if (s.rumble) unsetenv("PS2X_RUMBLE"); else setenv("PS2X_RUMBLE", "0", 1);
+        setenv("PS2X_RUMBLE", std::to_string(s.vibration).c_str(), 1);
+        setenv("PS2X_VOL_MUSIC", std::to_string(s.musicvol).c_str(), 1);
+        setenv("PS2X_VOL_SFX", std::to_string(s.sfxvol).c_str(), 1);
+        setenv("PS2X_FPS_COUNTER", s.fps ? "1" : "0", 1);
+        setenv("PS2X_FOCUS_PAUSE", s.focuspause ? "1" : "0", 1);
+        setenv("PS2X_SKIP_INTRO", s.skipintro ? "1" : "0", 1);
         if (s.capture && s.renderer == 0) setenv("PS2X_TEX_DUMP", "1", 1); else unsetenv("PS2X_TEX_DUMP");
 #if defined(_WIN32)
         // The game inherits this program's output files, so its messages land in run.log. Windows joins the
@@ -906,6 +1080,7 @@ int main(int argc, char **argv)
     const char *selfTest = argc >= 3 && !std::strcmp(argv[1], "--selftest") ? argv[2] : nullptr;
     const bool selfTestExtras = selfTest && argc >= 4 && !std::strcmp(argv[3], "extras");
     const bool selfTestControls = selfTest && argc >= 4 && !std::strcmp(argv[3], "controls");
+    const bool selfTestOptions = selfTest && argc >= 4 && !std::strcmp(argv[3], "options");
 
     Settings s;
     load(s);
@@ -953,13 +1128,17 @@ int main(int argc, char **argv)
     const int nSmooth = countFiles("movies_hd", ".x2.h264");
     const int nPrompts[3] = {1, countFiles("textures_prompts/xbox", ".png"), countFiles("textures_prompts/switch", ".png")};
 
-    enum Item { Play, Resolution, Display, Aspect, Sharpen, Renderer, Controls, Extras, Quit, HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Rumble, Back };
-    static const Item kMainPage[] = {Play, Resolution, Display, Aspect, Sharpen, Renderer, Controls, Extras, Quit};
-    static const Item kExtrasPage[] = {HdTex, HdMovies, Smooth, Prompts, SfxFilter, Rumble, Unlock, Capture, Perf, Handheld, Back};
+    enum Item { Play, Resolution, Display, Aspect, Sharpen, Renderer, Controls, Options, Extras, Quit, HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Report,
+                Rumble, MusicVol, SfxVol, Fps, FocusPause, SkipIntro, Back };
+    static const Item kMainPage[] = {Play, Resolution, Display, Aspect, Sharpen, Renderer, Controls, Options, Extras, Quit};
+    static const Item kExtrasPage[] = {HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Report, Back};
+    static const Item kOptionsPage[] = {Rumble, MusicVol, SfxVol, Fps, FocusPause, SkipIntro, Back};
     const int kMainCount = static_cast<int>(sizeof(kMainPage) / sizeof(kMainPage[0]));
     const int kExtrasCount = static_cast<int>(sizeof(kExtrasPage) / sizeof(kExtrasPage[0]));
+    const int kOptionsCount = static_cast<int>(sizeof(kOptionsPage) / sizeof(kOptionsPage[0]));
+    std::string reportNote; // what the Report row says after a report was made
     bool handheldDone = false; // "applied" shown on the Handheld row until the page is left
-    bool extras = selfTestExtras;
+    bool extras = selfTestExtras, options = selfTestOptions;
     int selected = 0;
     // Controls page: one row per PS2 button, then "reset to defaults" and "back" (tools/input/ps2x_controls.h).
     bool controlsPage = selfTestControls, waiting = false;
@@ -1177,11 +1356,11 @@ int main(int argc, char **argv)
             UnloadDroppedFiles(LoadDroppedFiles());
         const bool setupBusy = setup.pid > 0;
 
-        const Item *items = extras ? kExtrasPage : kMainPage;
-        const int Count = extras ? kExtrasCount : kMainCount;
-        const auto isAction = [](Item it) { return it == Play || it == Quit || it == Extras || it == Back || it == Controls || it == Handheld; };
+        const Item *items = options ? kOptionsPage : (extras ? kExtrasPage : kMainPage);
+        const int Count = options ? kOptionsCount : (extras ? kExtrasCount : kMainCount);
+        const auto isAction = [](Item it) { return it == Play || it == Quit || it == Extras || it == Options || it == Back || it == Controls || it == Handheld || it == Report; };
 
-        const float rowX = hasCover ? 548.0f : 150.0f, rowY0 = hasCover ? 176.0f : 228.0f, rowH = std::fmin(40.0f, (540.0f - rowY0) / static_cast<float>(std::max(kMainCount, kExtrasCount))), rowW = hasCover ? 372.0f : 660.0f;
+        const float rowX = hasCover ? 548.0f : 150.0f, rowY0 = hasCover ? 176.0f : 228.0f, rowH = std::fmin(40.0f, (540.0f - rowY0) / static_cast<float>(std::max(kMainCount, std::max(kExtrasCount, kOptionsCount)))), rowW = hasCover ? 372.0f : 660.0f;
         const float labelSize = hasCover ? 19.0f : (rowH < 38.0f ? 22.0f : 26.0f), valueSize = hasCover ? 16.0f : (rowH < 38.0f ? 20.0f : 24.0f);
         const Vector2 mouse = GetMousePosition();
         for (int i = 0; i < Count; ++i)
@@ -1234,7 +1413,12 @@ int main(int argc, char **argv)
             case SfxFilter: s.sfxgauss ^= 1; break;
             case Prompts: s.prompts = (s.prompts + change + 3) % 3; break;
             case Unlock: s.unlock ^= 1; break;
-            case Rumble: s.rumble ^= 1; break;
+            case Rumble: s.vibration = (s.vibration + change + 4) % 4; break;
+            case MusicVol: s.musicvol = std::max(0, std::min(100, s.musicvol + 10 * change)); break;
+            case SfxVol: s.sfxvol = std::max(0, std::min(100, s.sfxvol + 10 * change)); break;
+            case Fps: s.fps ^= 1; break;
+            case FocusPause: s.focuspause ^= 1; break;
+            case SkipIntro: s.skipintro ^= 1; break;
             case Capture: s.capture ^= 1; break;
             default: break;
             }
@@ -1260,12 +1444,21 @@ int main(int argc, char **argv)
         }
         if (accept && cur == Quit) quit = true;
         if (accept && cur == Handheld) { applyHandheld(s); save(s); handheldDone = true; }
+        if (accept && cur == Report)
+        {
+            const std::string zip = makeProblemReport();
+            reportNote = zip.empty() ? "Could not write the zip" : "Saved " + zip;
+            if (!zip.empty() && !selfTest)
+                OpenURL("https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/issues/new/choose");
+        }
         if (accept && cur == Controls) { controlsPage = true; ctlSelected = 0; ctlMap = ps2x_controls::load(); back = false; }
         else if (accept && cur == Extras) { extras = true; selected = 0; }
-        else if (extras && (back || (accept && cur == Back))) { extras = false; selected = 7; handheldDone = false; }
+        else if (accept && cur == Options) { options = true; selected = 0; }
+        else if (extras && (back || (accept && cur == Back))) { extras = false; selected = 8; handheldDone = false; reportNote.clear(); }
+        else if (options && (back || (accept && cur == Back))) { options = false; selected = 7; }
         else if (back) quit = true;
-        items = extras ? kExtrasPage : kMainPage;
-        const int rows = extras ? kExtrasCount : kMainCount;
+        items = options ? kOptionsPage : (extras ? kExtrasPage : kMainPage);
+        const int rows = options ? kOptionsCount : (extras ? kExtrasCount : kMainCount);
 
         BeginDrawing();
         if (hasCover)
@@ -1366,9 +1559,22 @@ int main(int argc, char **argv)
             case Controls: label = "CONTROLS  >"; break;
             case Extras: label = hasCover ? "EXTRAS  >" : "EXTRAS AND HI-RES  >"; break;
             case Back: label = "<  BACK"; break;
+            case Options: label = "OPTIONS  >"; break;
             case Rumble:
+            {
+                static const char *kLevels[] = {"Off", "Low", "Medium", "Full"};
                 label = "VIBRATION";
-                std::snprintf(value, sizeof(value), "%s", s.rumble ? "On" : "Off");
+                std::snprintf(value, sizeof(value), "%s", kLevels[s.vibration]);
+                break;
+            }
+            case MusicVol: label = hasCover ? "MUSIC VOLUME" : "MUSIC AND MOVIES VOLUME"; std::snprintf(value, sizeof(value), "%d%%", s.musicvol); break;
+            case SfxVol: label = hasCover ? "EFFECTS VOLUME" : "SOUND EFFECTS VOLUME"; std::snprintf(value, sizeof(value), "%d%%", s.sfxvol); break;
+            case Fps: label = "FPS COUNTER"; std::snprintf(value, sizeof(value), "%s", s.fps ? "On" : "Off"); break;
+            case FocusPause: label = hasCover ? "BACKGROUND PAUSE" : "PAUSE IN THE BACKGROUND"; std::snprintf(value, sizeof(value), "%s", s.focuspause ? "On" : "Off"); break;
+            case SkipIntro: label = hasCover ? "SKIP INTRO" : "SKIP INTRO MOVIES"; std::snprintf(value, sizeof(value), "%s", s.skipintro ? "On" : "Off"); break;
+            case Report:
+                label = hasCover ? "REPORT PROBLEM" : "REPORT A PROBLEM";
+                std::snprintf(value, sizeof(value), "%s", reportNote.empty() ? "Make zip" : (reportNote.size() > 4 && reportNote[0] == 'S' ? "Saved" : "Failed"));
                 break;
             case Handheld:
                 label = hasCover ? "HANDHELD" : "HANDHELD SETTINGS";
@@ -1470,9 +1676,10 @@ int main(int argc, char **argv)
             text(uiFont, line1.c_str(), 480.0f - textWidth(uiFont, line1.c_str(), 16.0f) / 2.0f, 550.0f, 16.0f, c1);
             text(uiFont, line2.c_str(), 480.0f - textWidth(uiFont, line2.c_str(), 14.0f) / 2.0f, 574.0f, 14.0f, Color{240, 200, 60, 235});
         }
-        else if (extras)
+        else if (extras || options)
         {
             const char *help = "";
+            std::string helpBuf;
             switch (items[selected])
             {
             case HdTex: help = "Sharper menu text, icons and fighter textures from textures_hd/. Off shows the original ones."; break;
@@ -1482,7 +1689,17 @@ int main(int argc, char **argv)
             case SfxFilter: help = "Blends sound effects the way the PS2's sound chip did. Music and movie sound are not affected."; break;
             case Unlock: help = "Every fighter, stage and gallery picture is unlocked. A user record saved while this is on keeps them."; break;
             case Capture: help = "Saves every image the game draws to textures_dump/ for upscaling. Slower. Switches itself off after one run."; break;
-            case Rumble: help = "Shakes your controller when the game would shake a DualShock 2 (if the game's own vibration option is on)."; break;
+            case Rumble: help = "How hard your controller shakes when the game would shake a DualShock 2 (if the game's own vibration option is on)."; break;
+            case MusicVol: help = "Volume of the music and the movies. Also in the in-game settings panel (F1), where it changes at once."; break;
+            case SfxVol: help = "Volume of the fighting, crowd and menu sounds. Also in the in-game settings panel (F1)."; break;
+            case Fps: help = "Shows frames per second in the top-left corner while you play. F12 in the game saves a screenshot."; break;
+            case FocusPause: help = "Pauses the game and its sound while another window is in front (alt-tab), and carries on when you come back."; break;
+            case SkipIntro: help = "Starts at the title screen: the EA logo and the intro movie are skipped."; break;
+            case Report:
+                helpBuf = reportNote.empty() ? "Zips the game's logs and settings and a description of your PC (no game files), then opens the bug report page."
+                                             : reportNote + "  -  attach it to your report. No game files are in it.";
+                help = helpBuf.c_str();
+                break;
             case Handheld: help = "Steam Deck and other small screens: 720p detail, fullscreen, 16:9, medium sharpening, Xbox button letters."; break;
             case Perf: help = "Writes speed measurements to run.log once a second."; break;
             default: help = "Esc / Circle: back to the main menu"; break;

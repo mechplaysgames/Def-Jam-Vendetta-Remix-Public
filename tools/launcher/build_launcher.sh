@@ -9,7 +9,8 @@ echo "==> built ./DefJamLauncher"
 # Smoke test: draw each launcher page once and save a picture (skipped when there is no display).
 # Inside the distrobox the window is opened on the host, which has the graphics driver.
 onhost() { if [[ -f /run/.containerenv ]] && command -v distrobox-host-exec >/dev/null; then distrobox-host-exec "$@"; else "$@"; fi; }
-onhost "$PWD/DefJamLauncher" --selftest launcher_preview.png > /dev/null 2>&1 && echo "==> preview: launcher_preview.png" || echo "==> preview skipped (no display)"
+onhost "$PWD/DefJamLauncher" --selftest launcher_preview.png > launcher_selftest.log 2>&1 && echo "==> preview: launcher_preview.png" || echo "==> preview skipped (no display, or the launcher failed: see launcher_selftest.log)"
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview_extras.png extras > /dev/null 2>&1 || true
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview_setup.png setup > /dev/null 2>&1 || true
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview_controls.png controls > /dev/null 2>&1 || true
+onhost "$PWD/DefJamLauncher" --selftest launcher_preview_options.png options > /dev/null 2>&1 || true

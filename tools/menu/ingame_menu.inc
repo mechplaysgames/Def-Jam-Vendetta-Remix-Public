@@ -5,7 +5,13 @@
 // While the panel is open the game is paused (pause_patch.py: the EE scheduler stops between guest slices and
 // the audio output is silent) and it receives no pad or keyboard input.
 // The Controls page edits the button mapping (controls.cfg, tools/input/ps2x_controls.h); changes work at once.
+// Also here, outside the panel: the FPS counter, F12 screenshots (screenshots/), pausing while the window is in the
+// background, and a backup of the memory card folders at every start (saves_backup/, the last 5 kept).
+#include <chrono>
 #include <cmath>
+#include <ctime>
+#include <filesystem>
+#include <thread>
 #include <map>
 #include <string>
 #include <vector>
@@ -18,6 +24,10 @@ bool ps2xReadGlfwGamepad(uint16_t &pressedMask, float &lx, float &ly, float &rx,
 bool ps2xReadGlfwGamepadRaw(unsigned char buttons[15], float axes[6]);                        // Pad.cpp (controls_patch.py)
 void ps2xRumbleEnable(bool on);                                                              // ps2_rumble.cpp (rumble_patch.py)
 bool ps2xRumbleEnabled();
+void ps2xRumbleSetLevel(int level); // 0 off, 1 low, 2 medium, 3 full
+int ps2xRumbleLevel();
+extern std::atomic<int> g_ps2xVolMusic; // iop_spu2.cpp (volume_patch.py), percent
+extern std::atomic<int> g_ps2xVolSfx;
 void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now);
 
 namespace
@@ -29,6 +39,7 @@ namespace
     const char *kPs2xMenuPromptNames[] = {"PlayStation", "Xbox", "Switch"};
     const char *kPs2xMenuPromptEnv[] = {"", "xbox", "switch"};
     const int kPs2xMenuScales[] = {1, 2, 3, 4, 5, 6, 8, 10, 12};
+    const char *kPs2xMenuRumbleNames[] = {"Off", "Low", "Medium", "Full"};
 
     // Resolution row: each step named by the screen it fully covers. The game is drawn at 512 x 448 times the
     // scale and then fitted to the window, so 5x (2560 x 2240) holds every pixel of a 2560 x 1440 screen and
@@ -50,7 +61,8 @@ namespace
         }
     }
 
-    enum Ps2xMenuItem { MiResume, MiDisplay, MiSharpen, MiSfx, MiResolution, MiAspect, MiHdTex, MiHdMovies, MiSmooth, MiPrompts, MiControls, MiRumble, MiRestart, MiQuit, MiCount };
+    enum Ps2xMenuItem { MiResume, MiDisplay, MiSharpen, MiMusicVol, MiSfxVol, MiSfx, MiResolution, MiAspect, MiHdTex, MiHdMovies, MiSmooth, MiPrompts,
+                        MiControls, MiRumble, MiFps, MiFocusPause, MiSkipIntro, MiRestart, MiQuit, MiCount };
 
     struct Ps2xMenuValues
     {
@@ -67,7 +79,15 @@ namespace
         bool confirm = false; // Restart / Quit need a second press
         int selected = 0;
         int sharp = 3, sfx = 0;
+        int musicVol = 100, sfxVol = 100;                    // percent, steps of 10
+        bool fps = false, focusPause = true, skipIntro = false;
+        bool focusPaused = false;                            // paused because the window is in the background
         Ps2xMenuValues now, started; // `started`: what the running game was started with
+        // FPS counter and the screenshot note (drawn whether or not the panel is open)
+        int fpsFrames = 0, fpsShown = 0;
+        double fpsStart = -1.0;
+        std::string note;
+        double noteUntil = 0.0;
         double blockUntil = 0.0;
         uint16_t lastPad = 0;
         Font font{};
@@ -109,6 +129,91 @@ namespace
         return v != nullptr && v[0] == '0';
     }
 
+    // Copy the memory card folders (disc/mc0, disc/mc1) to saves_backup/<date and time>/ at every start, unless
+    // they are the same as the newest backup, and keep the last 5. A crash while saving cannot then lose a record.
+    bool ps2xSameTree(const std::filesystem::path &a, const std::filesystem::path &b)
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        std::vector<fs::path> fa, fb;
+        for (fs::recursive_directory_iterator it(a, ec), end; !ec && it != end; it.increment(ec))
+            fa.push_back(fs::relative(it->path(), a, ec));
+        for (fs::recursive_directory_iterator it(b, ec), end; !ec && it != end; it.increment(ec))
+            fb.push_back(fs::relative(it->path(), b, ec));
+        if (ec)
+            return false;
+        std::sort(fa.begin(), fa.end());
+        std::sort(fb.begin(), fb.end());
+        if (fa != fb)
+            return false;
+        for (const fs::path &rel : fa)
+        {
+            if (!fs::is_regular_file(a / rel, ec))
+                continue;
+            std::ifstream x(a / rel, std::ios::binary), y(b / rel, std::ios::binary);
+            const std::string dx((std::istreambuf_iterator<char>(x)), std::istreambuf_iterator<char>());
+            const std::string dy((std::istreambuf_iterator<char>(y)), std::istreambuf_iterator<char>());
+            if (dx != dy)
+                return false;
+        }
+        return true;
+    }
+
+    void ps2xMenuBackupSaves()
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const fs::path cards = "disc";
+        bool any = false;
+        for (const char *card : {"mc0", "mc1"})
+            if (fs::is_directory(cards / card, ec) && !fs::is_empty(cards / card, ec))
+                any = true;
+        if (!any)
+            return;
+        const fs::path root = "saves_backup";
+        std::vector<fs::path> old;
+        for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+            if (it->is_directory(ec))
+                old.push_back(it->path());
+        std::sort(old.begin(), old.end());
+        if (!old.empty())
+        {
+            bool same = true;
+            for (const char *card : {"mc0", "mc1"})
+                if (fs::exists(cards / card, ec) || fs::exists(old.back() / card, ec))
+                    same = same && fs::exists(cards / card, ec) && fs::exists(old.back() / card, ec) &&
+                           ps2xSameTree(cards / card, old.back() / card);
+            if (same)
+                return; // nothing changed since the last backup
+        }
+        char stamp[32];
+        const std::time_t now = std::time(nullptr);
+        std::tm tmNow{};
+#if defined(_WIN32)
+        localtime_s(&tmNow, &now);
+#else
+        localtime_r(&now, &tmNow);
+#endif
+        std::strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H-%M-%S", &tmNow);
+        const fs::path dest = root / stamp;
+        fs::create_directories(dest, ec);
+        for (const char *card : {"mc0", "mc1"})
+            if (fs::is_directory(cards / card, ec))
+                fs::copy(cards / card, dest / card, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+        if (ec)
+        {
+            std::fprintf(stderr, "[saves] backup to %s failed: %s\n", dest.string().c_str(), ec.message().c_str());
+            return;
+        }
+        std::fprintf(stderr, "[saves] memory cards backed up to %s\n", dest.string().c_str());
+        old.push_back(dest);
+        while (old.size() > 5)
+        {
+            fs::remove_all(old.front(), ec);
+            old.erase(old.begin());
+        }
+    }
+
     void ps2xMenuLoad()
     {
         Ps2xMenuState &m = g_ps2xMenu;
@@ -135,6 +240,20 @@ namespace
                     m.now.prompts = i;
         const char *g = std::getenv("PS2X_SPU2_INTERP");
         m.sfx = (g != nullptr && (g[0] == 'g' || g[0] == 'G')) ? 1 : 0;
+        const auto pct = [](const char *name)
+        {
+            const char *v = std::getenv(name);
+            const int p = v ? std::atoi(v) : 100;
+            return (p < 0 ? 0 : (p > 100 ? 100 : p)) / 10 * 10;
+        };
+        m.musicVol = pct("PS2X_VOL_MUSIC");
+        m.sfxVol = pct("PS2X_VOL_SFX");
+        g_ps2xVolMusic.store(m.musicVol, std::memory_order_relaxed);
+        g_ps2xVolSfx.store(m.sfxVol, std::memory_order_relaxed);
+        m.fps = !ps2xMenuEnvOff("PS2X_FPS_COUNTER") && std::getenv("PS2X_FPS_COUNTER") != nullptr;
+        m.focusPause = !ps2xMenuEnvOff("PS2X_FOCUS_PAUSE");
+        m.skipIntro = !ps2xMenuEnvOff("PS2X_SKIP_INTRO") && std::getenv("PS2X_SKIP_INTRO") != nullptr;
+        ps2xMenuBackupSaves();
         m.started = m.now;
         if (const char *t = std::getenv("PS2X_MENU_TEST"))
         {
@@ -180,7 +299,12 @@ namespace
         set("movie60", m.now.movie60);
         set("sfxgauss", m.sfx);
         set("prompts", m.now.prompts);
-        set("rumble", ps2xRumbleEnabled() ? 1 : 0);
+        set("vibration", ps2xRumbleLevel());
+        set("musicvol", m.musicVol);
+        set("sfxvol", m.sfxVol);
+        set("fps", m.fps ? 1 : 0);
+        set("focuspause", m.focusPause ? 1 : 0);
+        set("skipintro", m.skipIntro ? 1 : 0);
         std::ofstream out("launcher.cfg", std::ios::trunc);
         for (const auto &kv : lines)
             out << kv.first << '=' << kv.second << '\n';
@@ -200,7 +324,12 @@ namespace
         if (m.sfx) setenv("PS2X_SPU2_INTERP", "gauss", 1); else unsetenv("PS2X_SPU2_INTERP");
         if (m.now.prompts) setenv("PS2X_PROMPTS", kPs2xMenuPromptEnv[m.now.prompts], 1); else unsetenv("PS2X_PROMPTS");
         if (ps2xMenuFullscreen()) setenv("PS2X_FULLSCREEN", "1", 1); else unsetenv("PS2X_FULLSCREEN");
-        if (ps2xRumbleEnabled()) unsetenv("PS2X_RUMBLE"); else setenv("PS2X_RUMBLE", "0", 1);
+        setenv("PS2X_RUMBLE", std::to_string(ps2xRumbleLevel()).c_str(), 1);
+        setenv("PS2X_VOL_MUSIC", std::to_string(m.musicVol).c_str(), 1);
+        setenv("PS2X_VOL_SFX", std::to_string(m.sfxVol).c_str(), 1);
+        setenv("PS2X_FPS_COUNTER", m.fps ? "1" : "0", 1);
+        setenv("PS2X_FOCUS_PAUSE", m.focusPause ? "1" : "0", 1);
+        setenv("PS2X_SKIP_INTRO", m.skipIntro ? "1" : "0", 1);
         unsetenv("PS2X_MENU_TEST");
         unsetenv("PS2X_TEX_DUMP"); // capture is for one run only
         std::vector<std::string> args;
@@ -469,7 +598,18 @@ void ps2xMenuUpdate()
             case MiHdMovies: m.now.moviehd ^= 1; break;
             case MiSmooth: m.now.movie60 ^= 1; break;
             case MiPrompts: if (m.gpu) m.now.prompts = (m.now.prompts + change + 3) % 3; break;
-            case MiRumble: ps2xRumbleEnable(!ps2xRumbleEnabled()); break;
+            case MiRumble: ps2xRumbleSetLevel((ps2xRumbleLevel() + change + 4) % 4); break;
+            case MiMusicVol:
+                m.musicVol = std::max(0, std::min(100, m.musicVol + 10 * change));
+                g_ps2xVolMusic.store(m.musicVol, std::memory_order_relaxed);
+                break;
+            case MiSfxVol:
+                m.sfxVol = std::max(0, std::min(100, m.sfxVol + 10 * change));
+                g_ps2xVolSfx.store(m.sfxVol, std::memory_order_relaxed);
+                break;
+            case MiFps: m.fps = !m.fps; break;
+            case MiFocusPause: m.focusPause = !m.focusPause; break;
+            case MiSkipIntro: m.skipIntro = !m.skipIntro; break;
             default: break;
             }
             ps2xMenuSave();
@@ -495,8 +635,16 @@ void ps2xMenuUpdate()
             m.blockUntil = t + 0.35;
         }
     }
-    g_ps2xMenuBlock.store(m.open || t < m.blockUntil, std::memory_order_relaxed);
-    g_ps2xPaused.store(m.open, std::memory_order_relaxed);
+    // In the background (another window in front, or alt-tab): pause and go silent until the window is back.
+    const bool unfocused = m.focusPause && !IsWindowFocused();
+    if (unfocused && !m.focusPaused)
+    {
+        ps2xRumbleSet(0, 0, nullptr, t);
+        std::fprintf(stderr, "[menu] window in the background: paused\n");
+    }
+    m.focusPaused = unfocused;
+    g_ps2xMenuBlock.store(m.open || unfocused || t < m.blockUntil, std::memory_order_relaxed);
+    g_ps2xPaused.store(m.open || unfocused, std::memory_order_relaxed);
 }
 
 namespace
@@ -555,16 +703,105 @@ namespace
 }
 
 // Main thread, inside BeginDrawing / EndDrawing, after the game picture.
+namespace
+{
+    // F12: the game picture at full size (without the panel or the counter) to screenshots/ as a PNG. The file is
+    // written on another thread so the game does not stop for it.
+    void ps2xMenuScreenshot(double t)
+    {
+        Ps2xMenuState &m = g_ps2xMenu;
+        std::error_code ec;
+        std::filesystem::create_directories("screenshots", ec);
+        char stamp[32];
+        const std::time_t now = std::time(nullptr);
+        std::tm tmNow{};
+#if defined(_WIN32)
+        localtime_s(&tmNow, &now);
+#else
+        localtime_r(&now, &tmNow);
+#endif
+        std::strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H-%M-%S", &tmNow);
+        std::string name = std::string("screenshots/defjam_") + stamp + ".png";
+        for (int n = 2; std::filesystem::exists(name, ec); ++n)
+            name = std::string("screenshots/defjam_") + stamp + "_" + std::to_string(n) + ".png";
+        rlDrawRenderBatchActive();
+        const int fbW = GetRenderWidth(), fbH = GetRenderHeight();
+        unsigned char *pixels = rlReadScreenPixels(fbW, fbH);
+        if (!pixels)
+            return;
+        std::thread([pixels, fbW, fbH, name]
+                    {
+                        Image img{pixels, fbW, fbH, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+                        ExportImage(img, name.c_str());
+                        RL_FREE(pixels);
+                    })
+            .detach();
+        std::fprintf(stderr, "[menu] screenshot %s (%d x %d)\n", name.c_str(), fbW, fbH);
+        m.note = "Screenshot saved: " + name;
+        m.noteUntil = t + 3.0;
+    }
+
+    void ps2xMenuDrawOverlay(float sw, float u, double t)
+    {
+        Ps2xMenuState &m = g_ps2xMenu;
+        if (m.fpsStart < 0.0)
+            m.fpsStart = t;
+        ++m.fpsFrames;
+        if (t - m.fpsStart >= 0.5)
+        {
+            m.fpsShown = static_cast<int>(m.fpsFrames / (t - m.fpsStart) + 0.5);
+            m.fpsFrames = 0;
+            m.fpsStart = t;
+        }
+        if (m.fps && !m.open)
+        {
+            char text[32];
+            std::snprintf(text, sizeof(text), "%d FPS", m.fpsShown);
+            const float size = 26.0f * u;
+            const float w = ps2xMenuTextWidth(text, size);
+            DrawRectangle(static_cast<int>(12.0f * u), static_cast<int>(12.0f * u), static_cast<int>(w + 20.0f * u), static_cast<int>(size + 12.0f * u), Color{0, 0, 0, 150});
+            const Color c = m.fpsShown >= 58 ? Color{120, 230, 120, 255} : (m.fpsShown >= 45 ? Color{240, 210, 90, 255} : Color{255, 110, 100, 255});
+            ps2xMenuText(text, 22.0f * u, 18.0f * u, size, c);
+        }
+        if (m.focusPaused && !m.open)
+        {
+            // seen when the window is visible but another one has the focus (a second screen, a window on top)
+            const char *msg = "PAUSED  -  click the game window to carry on";
+            const float size = 34.0f * u;
+            const float w = ps2xMenuTextWidth(msg, size);
+            DrawRectangle(0, 0, static_cast<int>(sw), static_cast<int>(GetScreenHeight()), Color{0, 0, 0, 120});
+            ps2xMenuText(msg, (sw - w) * 0.5f, GetScreenHeight() * 0.5f - size, size, Color{255, 255, 255, 245});
+        }
+        if (t < m.noteUntil && !m.note.empty())
+        {
+            const float size = 24.0f * u;
+            const float w = ps2xMenuTextWidth(m.note.c_str(), size);
+            const float x = (sw - w) * 0.5f;
+            DrawRectangle(static_cast<int>(x - 16.0f * u), static_cast<int>(14.0f * u), static_cast<int>(w + 32.0f * u), static_cast<int>(size + 14.0f * u), Color{0, 0, 0, 170});
+            ps2xMenuText(m.note.c_str(), x, 21.0f * u, size, Color{255, 255, 255, 240});
+        }
+    }
+}
+
 void ps2xMenuDraw()
 {
     Ps2xMenuState &m = g_ps2xMenu;
-    if (!m.open)
-        return;
     const float sw = static_cast<float>(GetScreenWidth()), sh = static_cast<float>(GetScreenHeight());
     const float u = std::max(0.4f, std::min(sw / 1920.0f, sh / 1080.0f));
     if (!m.fontLoaded)
         ps2xMenuLoadFont(std::max(24, std::min(128, static_cast<int>(56.0f * u))));
     const double t = GetTime();
+    // PS2X_TEST_SCREENSHOT=<seconds>: take one F12 screenshot at that time (automated checks)
+    static const double s_testShot = [] { const char *v = std::getenv("PS2X_TEST_SCREENSHOT"); return v ? std::atof(v) : -1.0; }();
+    static bool s_testShotDone = false;
+    const bool testShot = s_testShot > 0.0 && !s_testShotDone && t >= s_testShot;
+    if (testShot)
+        s_testShotDone = true;
+    if ((IsKeyPressed(KEY_F12) || testShot) && !m.open)
+        ps2xMenuScreenshot(t);
+    ps2xMenuDrawOverlay(sw, u, t);
+    if (!m.open)
+        return;
     const bool pending = m.now != m.started;
 
     DrawRectangle(0, 0, static_cast<int>(sw), static_cast<int>(sh), Color{0, 0, 0, 185});
@@ -573,7 +810,9 @@ void ps2xMenuDraw()
         ps2xMenuDrawControls(sw, sh, u, t);
         return;
     }
-    const float rowW = 980.0f * u, rowH = 62.0f * u, rowX = (sw - rowW) * 0.5f;
+    // rows shrink to fit: the panel is drawn for a 1920 x 1080 screen scaled by u
+    const float k = std::min(1.0f, (1080.0f - 210.0f) / (MiCount * 62.0f));
+    const float rowW = 980.0f * u, rowH = 62.0f * u * k, rowX = (sw - rowW) * 0.5f;
     const float blockH = MiCount * rowH + 190.0f * u;
     const float top = (sh - blockH) * 0.5f;
     const char *title = "SETTINGS";
@@ -587,10 +826,10 @@ void ps2xMenuDraw()
         const bool on = i == m.selected;
         const float pulse = on ? 0.5f + 0.5f * static_cast<float>(std::sin(t * 6.0)) : 0.0f;
         if (on)
-            ps2xMenuSlab(rowX - 18.0f * u, y - 3.0f * u, rowW + 36.0f * u, rowH - 4.0f * u, 16.0f * u,
+            ps2xMenuSlab(rowX - 18.0f * u, y - 3.0f * u * k, rowW + 36.0f * u, rowH - 4.0f * u * k, 16.0f * u * k,
                          Color{static_cast<unsigned char>(200 + 40 * pulse), 24, 30, 255}, Color{120, 8, 12, 255});
         else
-            ps2xMenuSlab(rowX, y, rowW, rowH - 10.0f * u, 13.0f * u, Color{30, 30, 34, 215}, Color{12, 12, 14, 230});
+            ps2xMenuSlab(rowX, y, rowW, rowH - 10.0f * u * k, 13.0f * u * k, Color{30, 30, 34, 215}, Color{12, 12, 14, 230});
         const char *label = "";
         value[0] = 0;
         bool star = false;
@@ -610,7 +849,12 @@ void ps2xMenuDraw()
         case MiHdMovies: label = "HI-RES MOVIES"; star = m.now.moviehd != m.started.moviehd; std::snprintf(value, sizeof(value), "%s", m.now.moviehd ? "On" : "Off (original)"); break;
         case MiSmooth: label = "60 FPS MOVIES"; star = m.now.movie60 != m.started.movie60; std::snprintf(value, sizeof(value), "%s", m.now.movie60 ? "On" : "Off (30 fps)"); break;
         case MiControls: label = "CONTROLS  >"; break;
-        case MiRumble: label = "VIBRATION"; std::snprintf(value, sizeof(value), "%s", ps2xRumbleEnabled() ? "On" : "Off"); break;
+        case MiRumble: label = "VIBRATION"; std::snprintf(value, sizeof(value), "%s", kPs2xMenuRumbleNames[ps2xRumbleLevel()]); break;
+        case MiMusicVol: label = "MUSIC AND MOVIES VOLUME"; std::snprintf(value, sizeof(value), "%d%%", m.musicVol); break;
+        case MiSfxVol: label = "SOUND EFFECTS VOLUME"; std::snprintf(value, sizeof(value), "%d%%", m.sfxVol); break;
+        case MiFps: label = "FPS COUNTER"; std::snprintf(value, sizeof(value), "%s", m.fps ? "On" : "Off"); break;
+        case MiFocusPause: label = "PAUSE IN THE BACKGROUND"; std::snprintf(value, sizeof(value), "%s", m.focusPause ? "On" : "Off"); break;
+        case MiSkipIntro: label = "SKIP INTRO MOVIES"; std::snprintf(value, sizeof(value), "%s", m.skipIntro ? "On (next start)" : "Off"); break;
         case MiPrompts: label = "BUTTON PROMPTS"; star = m.now.prompts != m.started.prompts; std::snprintf(value, sizeof(value), "%s", m.gpu ? kPs2xMenuPromptNames[m.now.prompts] : "GPU only"); break;
         case MiRestart:
             label = on && m.confirm ? "PRESS AGAIN TO RESTART  (unsaved progress is lost)" : (pending ? "RESTART GAME TO APPLY  *" : "RESTART GAME");
@@ -622,23 +866,23 @@ void ps2xMenuDraw()
             std::snprintf(value + std::strlen(value), sizeof(value) - std::strlen(value), "  *");
         const Color fg = on ? Color{255, 255, 255, 255} : Color{215, 215, 220, 255};
         const bool gold = !on && (i == MiResume || (i == MiRestart && pending));
-        ps2xMenuText(label, rowX + 34.0f * u, y + 9.0f * u, 32.0f * u, gold ? Color{240, 200, 60, 255} : fg);
+        ps2xMenuText(label, rowX + 34.0f * u, y + 9.0f * u * k, 32.0f * u * k, gold ? Color{240, 200, 60, 255} : fg);
         if (value[0])
         {
-            const float vs = 29.0f * u;
+            const float vs = 29.0f * u * k;
             const float vw = ps2xMenuTextWidth(value, vs);
             const float vx = rowX + rowW - 60.0f * u - vw;
-            ps2xMenuText(value, vx, y + 11.0f * u, vs, on ? Color{255, 230, 120, 255} : Color{200, 200, 205, 255});
+            ps2xMenuText(value, vx, y + 11.0f * u * k, vs, on ? Color{255, 230, 120, 255} : Color{200, 200, 205, 255});
             if (on)
             {
-                ps2xMenuText("<", vx - 30.0f * u, y + 9.0f * u, vs + 3.0f * u, WHITE);
-                ps2xMenuText(">", rowX + rowW - 44.0f * u, y + 9.0f * u, vs + 3.0f * u, WHITE);
+                ps2xMenuText("<", vx - 30.0f * u, y + 9.0f * u * k, vs + 3.0f * u * k, WHITE);
+                ps2xMenuText(">", rowX + rowW - 44.0f * u, y + 9.0f * u * k, vs + 3.0f * u * k, WHITE);
             }
         }
     }
     const float fy = rowY0 + MiCount * rowH + 14.0f * u;
     const char *help1 = "D-pad / arrows: choose and change     Cross / Enter: select     Circle / Backspace / F1: close";
-    const char *help2 = "*  takes effect after a restart.     The game is paused while this panel is open.";
+    const char *help2 = "*  takes effect after a restart.     The game is paused while this panel is open.     F12: screenshot";
     ps2xMenuText(help1, (sw - ps2xMenuTextWidth(help1, 22.0f * u)) * 0.5f, fy, 22.0f * u, Color{215, 215, 220, 235});
     ps2xMenuText(help2, (sw - ps2xMenuTextWidth(help2, 20.0f * u)) * 0.5f, fy + 34.0f * u, 20.0f * u, Color{230, 220, 190, 220});
 }

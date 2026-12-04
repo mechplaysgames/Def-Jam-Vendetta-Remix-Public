@@ -55,13 +55,13 @@ waiting 5 seconds cancels. Triangle / Delete clears a row, and **Reset to defaul
 A key or button can only do one thing, so giving it to a new row takes it off the old one.
 
 Changes made while playing work at once. They are saved in `controls.cfg` in the game folder; delete that file to
-go back to the defaults. F1, F2, F3 and F11 cannot be mapped. The settings panel itself always uses the D-pad or
+go back to the defaults. F1, F2, F3, F11 and F12 cannot be mapped. The settings panel itself always uses the D-pad or
 arrows, A / Enter and B / Backspace, so a mapping can never lock you out of it.
 
 ### Vibration
 
-A controller that can rumble does so when the game asks for it. Turn it off with **VIBRATION** in the settings
-panel or on the launcher's Extras page.
+A controller that can rumble does so when the game asks for it. Set how strongly (Off, Low, Medium, Full) with
+**VIBRATION** in the settings panel or on the launcher's Options page.
 
 ### Steam Deck
 
@@ -73,7 +73,9 @@ Extras page puts them back if you have changed them.
 
 Press **F1**, or click both analog sticks in at once (**L3+R3**).
 
-- **Change at once:** Display, Sharpening, Sound effect filter.
+- **Change at once:** Display, Sharpening, Music and movies volume, Sound effects volume, Sound effect filter,
+  Vibration, FPS counter, Pause in the background.
+- **Next time the game starts:** Skip intro movies (the EA logo and the intro).
 - **Change after a restart** (marked with `*` once changed): Resolution, Aspect, Hi-res images, Hi-res movies,
   60 fps movies, Button prompts. Choose **Restart game to apply** and the game starts again with them.
 
@@ -81,6 +83,17 @@ Two things to know:
 
 - The game is paused while the panel is open, and carries on where it stopped when you close it.
 - Restart and Quit lose anything you have not saved, so they ask for a second press.
+
+The launcher's **Options** page has the same sound, vibration and pause settings, plus Skip intro movies.
+
+### Screenshots, the FPS counter and the background pause
+
+- **F12** saves a screenshot of the game to `screenshots/` in the game folder, at the size it is on your screen
+  (a 4K fullscreen game gives a 4K picture). The settings panel and the FPS counter are not in it.
+- **FPS COUNTER** shows frames per second in the top-left corner: green at full speed, yellow and red below it.
+- **PAUSE IN THE BACKGROUND** (on unless you turn it off) pauses the game and its sound while another window is in
+  front, for example after alt-tab, and carries on when you come back. If the game window is visible but not
+  in front, it says PAUSED; click it to carry on.
 
 ## The add-ons
 
@@ -152,7 +165,10 @@ The game saves by itself to a memory card kept in the folder `disc/mc0/`, the sa
 - Make a user in **User Setup** (press Start on that screen) and pick it before you play.
 - A new user is written to the card after its first finished match, not when you create it. If you quit before
   then, the user is gone.
-- To back up your saves, copy the folder `disc/mc0/` somewhere safe. To restore them, copy it back.
+- Every time the game starts it copies `disc/mc0/` to `saves_backup/<date and time>/` (only when something has
+  changed since the last copy) and keeps the last 5. To go back to one, close the game and copy its `mc0` folder
+  over `disc/mc0/`.
+- To keep your saves somewhere else as well, copy the folder `disc/mc0/` somewhere safe.
 
 ## If something goes wrong
 
@@ -166,12 +182,20 @@ The game saves by itself to a memory card kept in the folder `disc/mc0/`, the sa
 
 `run.log` in the game folder holds the messages from the last run.
 
+**Reporting a problem:** on the launcher's Extras page, **REPORT A PROBLEM** puts `run.log`, `crash.log`, your
+settings and a short description of your PC (system, processor, memory, graphics card) into
+`problem_report_<date>.zip` in the game folder, and opens the page for a new report. Attach the zip there. It has
+no game files in it.
+
 ## What is in the game folder
 
 | Item | What it is | Safe to delete? |
 |---|---|---|
 | `iso/`, `disc/` | Your copy of the game disc, and inside `disc/` your saves | No, the game needs both |
 | `disc/mc0/` | The memory card with your saves | No |
+| `saves_backup/` | The last 5 copies of your saves, made at each start | Yes, but they are your safety net |
+| `screenshots/` | Your F12 screenshots | Yes |
+| `problem_report_*.zip` | Problem reports you made | Yes, once sent |
 | `movies_hd/` | Re-made movies | Only if you want the originals back for good |
 | `textures_hd/` | Hi-res images | Only if you want the originals back for good |
 | `textures_dump/` | Captured images, the input for upscaling | Yes, after upscaling |

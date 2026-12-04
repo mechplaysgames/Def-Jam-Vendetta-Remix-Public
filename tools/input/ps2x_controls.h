@@ -36,7 +36,7 @@ namespace ps2x_controls
                                                          "D-pad up", "D-pad right", "D-pad down", "D-pad left", "LT", "RT"};
 
     // Keys that already do something else and cannot be mapped: settings panel, GS capture, debug panel, fullscreen.
-    inline bool keyReserved(int key) { return key == 290 || key == 291 || key == 292 || key == 300; } // F1 F2 F3 F11
+    inline bool keyReserved(int key) { return key == 290 || key == 291 || key == 292 || key == 300 || key == 301; } // F1 F2 F3 F11 F12
 
     struct Binding
     {

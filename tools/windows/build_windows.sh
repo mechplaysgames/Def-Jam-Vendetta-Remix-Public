@@ -194,7 +194,7 @@ if [[ -f "$OUT/ps2EntryRunner.exe" ]]; then
   say "Building the Windows launcher"
   if "$WCXX" -O2 -std=c++17 -static -mwindows -o "$OUT/DefJamLauncher.exe" \
        "$ROOT/tools/launcher/launcher.cpp" "$ROOT/tools/launcher/launcher_win.cpp" -I "$BUILD/_deps/raylib-src/src" "$RL" \
-       -lopengl32 -lgdi32 -lwinmm -lcomdlg32 -lshell32 > "$W/launcher.log" 2>&1; then
+       -lopengl32 -lgdi32 -lwinmm -lcomdlg32 -lshell32 -ladvapi32 > "$W/launcher.log" 2>&1; then
     echo "PRODUCED: DefJamLauncher.exe, $(stat -c %s "$OUT/DefJamLauncher.exe") bytes" | tee -a "$OUT/summary.txt"
   else
     rm -f "$OUT/DefJamLauncher.exe"

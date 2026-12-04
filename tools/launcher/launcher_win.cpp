@@ -20,6 +20,35 @@ std::string ps2xWinChooseDisc()
     return GetOpenFileNameA(&ofn) ? std::string(file) : std::string();
 }
 
+// Windows version (the real one: RtlGetVersion is not affected by compatibility settings), processor and memory,
+// for the problem report.
+std::string ps2xWinSystemInfo()
+{
+    std::string out;
+    using RtlGetVersionFn = LONG(WINAPI *)(OSVERSIONINFOW *);
+    OSVERSIONINFOW v{};
+    v.dwOSVersionInfoSize = sizeof(v);
+    if (HMODULE ntdll = GetModuleHandleA("ntdll.dll"))
+        if (auto fn = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion")))
+            if (fn(&v) == 0)
+                out += "System: Windows " + std::to_string(v.dwMajorVersion) + "." + std::to_string(v.dwMinorVersion) + " build " +
+                       std::to_string(v.dwBuildNumber) + (v.dwBuildNumber >= 22000 ? " (Windows 11)" : "") + "\n";
+    char cpu[256] = {};
+    DWORD size = sizeof(cpu);
+    if (RegGetValueA(HKEY_LOCAL_MACHINE, "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0", "ProcessorNameString",
+                     RRF_RT_REG_SZ, nullptr, cpu, &size) == ERROR_SUCCESS)
+        out += std::string("Processor: ") + cpu + "\n";
+    MEMORYSTATUSEX mem{};
+    mem.dwLength = sizeof(mem);
+    if (GlobalMemoryStatusEx(&mem))
+        out += "Memory: " + std::to_string(mem.ullTotalPhys >> 20) + " MB\n";
+    // Wine and Proton say so here, which matters for reading the report
+    if (HMODULE ntdll = GetModuleHandleA("ntdll.dll"))
+        if (auto wine = reinterpret_cast<const char *(*)()>(GetProcAddress(ntdll, "wine_get_version")))
+            out += std::string("Wine / Proton: ") + wine() + "\n";
+    return out;
+}
+
 // Run a console program without showing a console window, passing each line it prints to onLine.
 // Returns its exit code, or -1 if it could not be started.
 int ps2xWinRun(const std::string &commandLine, const std::function<void(const std::string &)> &onLine)

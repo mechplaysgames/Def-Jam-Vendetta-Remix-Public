@@ -101,6 +101,8 @@ python3 tools/scripts/fpucompare_patch.py "$P"
 python3 tools/scripts/vu0macro_patch.py "$P"
 python3 tools/scripts/rumble_patch.py "$P"
 python3 tools/scripts/wincrash_patch.py "$P"
+python3 tools/scripts/volume_patch.py "$P"
+python3 tools/scripts/skipintro_patch.py "$P"
 python3 tools/scripts/controls_patch.py "$P"
 python3 tools/scripts/ingamemenu_patch.py "$P"   # again: the menu has a Controls page
 python3 tools/scripts/realfullscreen_patch.py "$P"

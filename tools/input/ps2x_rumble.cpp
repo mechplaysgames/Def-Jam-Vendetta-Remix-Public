@@ -6,7 +6,8 @@
 // controller: on Linux through the kernel's force-feedback interface (/dev/input/event*, FF_RUMBLE), on Windows
 // through XInput. Small motor -> the controller's weak (high-frequency) motor at full strength, large motor ->
 // its strong motor. No extra library: both are part of the system.
-// PS2X_RUMBLE=0 turns it off; ps2xRumbleEnable() switches it while running (settings panel).
+// Strength: PS2X_RUMBLE=0 off, 1 low, 2 medium, 3 full (the default); ps2xRumbleSetLevel() changes it while
+// running (settings panel). ps2xRumbleEnable / ps2xRumbleEnabled are the on/off view of the same setting.
 //
 // The motors must never be left running. On Linux each command lasts kHoldSeconds and ps2xRumbleTick (called
 // from scePadRead every frame) renews it, so the motors stop by themselves when the game stops reading the pad
@@ -35,7 +36,7 @@
 
 namespace
 {
-    std::atomic<int> g_enabled{-1}; // -1: not read from PS2X_RUMBLE yet
+    std::atomic<int> g_level{-1}; // 0-3; -1: not read from PS2X_RUMBLE yet
     std::mutex g_lock;
     bool traceOn()
     {
@@ -48,16 +49,29 @@ namespace
     constexpr double kHoldSeconds = 0.3;
     void stopAtExit();
 
-    bool enabled()
+    int level()
     {
-        int e = g_enabled.load(std::memory_order_relaxed);
+        int e = g_level.load(std::memory_order_relaxed);
         if (e < 0)
         {
             const char *v = std::getenv("PS2X_RUMBLE");
-            e = (v && v[0] == '0') ? 0 : 1;
-            g_enabled.store(e, std::memory_order_relaxed);
+            e = (v && v[0] >= '0' && v[0] <= '3' && v[1] == 0) ? v[0] - '0' : 3;
+            g_level.store(e, std::memory_order_relaxed);
         }
-        return e != 0;
+        return e;
+    }
+    bool enabled() { return level() != 0; }
+
+    // Motor strengths for the controller: the game's values scaled by the strength setting.
+    uint16_t strongOf(uint8_t large)
+    {
+        static const unsigned kPct[4] = {0, 35, 65, 100};
+        return static_cast<uint16_t>(large * 257u * kPct[level()] / 100u);
+    }
+    uint16_t weakOf(uint8_t small)
+    {
+        static const unsigned kPct[4] = {0, 35, 65, 100};
+        return static_cast<uint16_t>(small ? 0xFFFFu * kPct[level()] / 100u : 0u);
     }
 
 #if defined(__linux__)
@@ -148,8 +162,8 @@ namespace
         ff_effect fx{};
         fx.type = FF_RUMBLE;
         fx.id = static_cast<int16_t>(g_effect);
-        fx.u.rumble.strong_magnitude = static_cast<uint16_t>(large * 257u);
-        fx.u.rumble.weak_magnitude = small ? 0xFFFFu : 0u;
+        fx.u.rumble.strong_magnitude = strongOf(large);
+        fx.u.rumble.weak_magnitude = weakOf(small);
         fx.replay.length = static_cast<uint16_t>((small || large) ? kHoldSeconds * 1000 : 50); // renewed by ps2xRumbleTick
         if (ioctl(g_fd, EVIOCSFF, &fx) < 0)
         {
@@ -221,7 +235,7 @@ namespace
     {
         if (g_user < 0 || !g_set)
             return;
-        XInputVibration v{static_cast<WORD>(large * 257u), static_cast<WORD>(small ? 0xFFFFu : 0u)};
+        XInputVibration v{strongOf(large), weakOf(small)};
         if (g_set(static_cast<DWORD>(g_user), &v) != 0)
             g_user = -1; // unplugged
     }
@@ -289,10 +303,11 @@ void ps2xRumbleTick(double now)
     }
 }
 
-void ps2xRumbleEnable(bool on)
+void ps2xRumbleSetLevel(int lvl)
 {
-    g_enabled.store(on ? 1 : 0, std::memory_order_relaxed);
-    if (!on)
+    lvl = lvl < 0 ? 0 : (lvl > 3 ? 3 : lvl);
+    g_level.store(lvl, std::memory_order_relaxed);
+    if (lvl == 0)
     {
         std::lock_guard<std::mutex> lock(g_lock);
         if (g_small || g_large)
@@ -303,4 +318,6 @@ void ps2xRumbleEnable(bool on)
     }
 }
 
+int ps2xRumbleLevel() { return level(); }
+void ps2xRumbleEnable(bool on) { ps2xRumbleSetLevel(on ? 3 : 0); }
 bool ps2xRumbleEnabled() { return enabled(); }

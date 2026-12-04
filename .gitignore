@@ -47,3 +47,9 @@ tools/realesrgan/
 mc0*/
 mc1/
 crash.log
+# Player files made by the game and the launcher - never commit
+saves_backup/
+screenshots/
+problem_report_*.zip
+controls.cfg
+crash.dmp
