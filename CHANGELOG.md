@@ -13,6 +13,8 @@ Changes that matter to someone playing or testing. Newest first. Developer detai
 - The launcher ships its own fonts (Anton and Fira Sans, SIL Open Font License) in `tools/launcher/fonts/`
 - The Controls page works with the mouse; the launcher's status bar no longer shows a microphone or an RGB
   controller as the game controller
+- Fixed: in 16:9 the after-fight summary screen is centred again ("FINAL GRADE" and the grade were pulled
+  towards the screen edges like the fight's health bars)
 
 ## v0.2.2-test, 2026-12-03
 

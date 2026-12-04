@@ -1377,6 +1377,8 @@ private:
     int m_scaleY = 1; // vertical scale (m_scale * PS2X_GPU_YMUL)
     uint32_t m_depthPrimsFrame = 0; // depth-tested primitives since the last present
     uint32_t m_upperSide2dFrame = 0; // textured 2D pieces in the upper part of the picture, left or right third
+    uint32_t m_upperLeft2dFrame = 0, m_upperRight2dFrame = 0; // the same, per side
+    uint32_t m_resultsFrames = 0;    // frames in a row with both upper sides full of 2D art (a results screen)
     bool m_fightHud = false;        // the last frame had a 3D scene: HUD pieces are pinned to the screen edges
     bool m_pinValid = false;        // this frame drew a box attached to the left screen edge (song box)
     float m_pinRect[4] = {0, 0, 0, 0}; // its outline (x0, y0, x1, y1): what is drawn inside moves with it
@@ -2377,7 +2379,10 @@ void GSGpuRendererImpl::submit(GSCpuBackend &cpu, const GSPrimitiveBatch &prim)
                 // A fight keeps the upper left and right of the picture free of 2D art; a results screen over a
                 // 3D backdrop fills them with text. Counted so that only the former gets its HUD pinned.
                 if (state.prim.tme && (ylo + yhi) * 0.5f < 250.0f * rowScale && ((lo + hi) * 0.5f < w * 0.33f || (lo + hi) * 0.5f > w * 0.67f))
+                {
                     ++m_upperSide2dFrame;
+                    ++((lo + hi) * 0.5f < w * 0.33f ? m_upperLeft2dFrame : m_upperRight2dFrame);
+                }
                 if ((mask & 32u) != 0u && m_fightHud && (ylo + yhi) * 0.5f >= 280.0f * rowScale)
                 {
                     const float mid = (lo + hi) * 0.5f;
@@ -2819,12 +2824,26 @@ void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &
     // Pinned from the first fight frame (a 3D scene with the upper sides of the picture free of 2D art) until the
     // 3D scene goes away, so a pause menu drawn over the fight does not make the HUD jump. A results screen
     // starts with its upper sides full of text and never becomes pinned.
+    // The results screen after a fight keeps a 3D fighter behind it, so the 3D scene never goes away: it is told
+    // apart by 2D art on BOTH upper sides (its title and the fighter's name plate) for half a second. A fight
+    // shows a combo message on one side at a time, and only for a moment.
+    if (m_upperLeft2dFrame >= 4u && m_upperRight2dFrame >= 4u)
+        ++m_resultsFrames;
+    else
+        m_resultsFrames = 0u;
     if (m_depthPrimsFrame <= 200u)
         m_fightHud = false;
+    else if (m_resultsFrames >= 30u)
+    {
+        if (m_fightHud)
+            std::fprintf(stderr, "[hud] 2D art on both upper sides: a results screen, HUD pieces no longer pinned to the edges\n");
+        m_fightHud = false;
+    }
     else if (m_upperSide2dFrame <= 10u)
         m_fightHud = true;
     m_depthPrimsFrame = 0u;
     m_upperSide2dFrame = 0u;
+    m_upperLeft2dFrame = m_upperRight2dFrame = 0u;
     m_pinValid = false;
     {
         // PS2X_GPU_VIDEOFILTER: 0 off, otherwise sharpening strength in 1/16 (default 8)
