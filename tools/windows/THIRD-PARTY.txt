@@ -42,3 +42,7 @@ https://github.com/System233/ffmpeg-msvc-prebuilt
 
 License texts that came with those DLLs, where the release included them,
 are in this folder as ffmpeg-*.
+
+The launcher's fonts (fonts/), under the SIL Open Font License 1.1 (licences in this folder):
+- Anton, by the Anton Project Authors (OFL-Anton.txt)
+- Fira Sans SemiBold and Bold, by the Mozilla Foundation and Telefonica S.A. (OFL-FiraSans.txt)

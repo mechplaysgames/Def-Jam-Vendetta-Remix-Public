@@ -75,6 +75,10 @@ PY
 for f in README.md GUIDE.md TESTING.md CHANGELOG.md LICENSE; do cp "$ROOT/$f" "$STAGE/"; done
 cp "$ROOT/tools/windows/README-WINDOWS.txt" "$STAGE/README-WINDOWS.txt"
 cp "$ROOT/tools/windows/THIRD-PARTY.txt" "$STAGE/licenses/THIRD-PARTY.txt"
+# the launcher's fonts (SIL Open Font License) and their licences
+mkdir -p "$STAGE/fonts"
+cp "$ROOT"/tools/launcher/fonts/*.ttf "$STAGE/fonts/"
+cp "$ROOT"/tools/launcher/fonts/OFL-*.txt "$STAGE/licenses/"
 cp "$SRC/libchdr-LICENSE.txt" "$STAGE/licenses/libchdr-LICENSE.txt"
 FF="$W/build/ThirdParty/ffmpeg-prefix/src/ffmpeg_external"
 for f in "$FF"/LICENSE* "$FF"/COPYING* "$FF"/README*; do

@@ -8,7 +8,12 @@ g++ -O2 -std=c++17 -o DefJamLauncher tools/launcher/launcher.cpp -I "$B/raylib-s
 echo "==> built ./DefJamLauncher"
 # Smoke test: draw each launcher page once and save a picture (skipped when there is no display).
 # Inside the distrobox the window is opened on the host, which has the graphics driver.
-onhost() { if [[ -f /run/.containerenv ]] && command -v distrobox-host-exec >/dev/null; then distrobox-host-exec "$@"; else "$@"; fi; }
+# distrobox-host-exec does not pass the display settings on, so they are given to it explicitly
+onhost() {
+  if [[ -f /run/.containerenv ]] && command -v distrobox-host-exec >/dev/null; then
+    distrobox-host-exec env DISPLAY="${DISPLAY:-:0}" WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" XAUTHORITY="${XAUTHORITY:-}" XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" "$@"
+  else "$@"; fi
+}
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview.png > launcher_selftest.log 2>&1 && echo "==> preview: launcher_preview.png" || echo "==> preview skipped (no display, or the launcher failed: see launcher_selftest.log)"
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview_extras.png extras > /dev/null 2>&1 || true
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview_setup.png setup > /dev/null 2>&1 || true

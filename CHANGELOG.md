@@ -3,6 +3,17 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
+## Unreleased
+
+- New look for the launcher: your cover on the left, a solid panel on the right with the PLAY bar, PICTURE and
+  SOUND AND FEEL sections (volume and level bars, a vibration strength strip, switches), a short explanation of
+  the selected setting, and a status bar with the disc, your controller and the version
+- The launcher opens at twice its old size (1920 x 1200) where the screen has room, and smaller on smaller
+  screens; `PS2X_LAUNCHER_SCALE=<number>` picks the size
+- The launcher ships its own fonts (Anton and Fira Sans, SIL Open Font License) in `tools/launcher/fonts/`
+- The Controls page works with the mouse; the launcher's status bar no longer shows a microphone or an RGB
+  controller as the game controller
+
 ## v0.2.2-test, 2026-12-03
 
 - New: button mapping. A Controls page in the launcher and in the settings panel (F1) sets the key and

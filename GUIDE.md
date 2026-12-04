@@ -61,7 +61,7 @@ arrows, A / Enter and B / Backspace, so a mapping can never lock you out of it.
 ### Vibration
 
 A controller that can rumble does so when the game asks for it. Set how strongly (Off, Low, Medium, Full) with
-**VIBRATION** in the settings panel or on the launcher's Options page.
+**VIBRATION** in the settings panel or on the launcher's main page.
 
 ### Steam Deck
 
@@ -84,7 +84,8 @@ Two things to know:
 - The game is paused while the panel is open, and carries on where it stopped when you close it.
 - Restart and Quit lose anything you have not saved, so they ask for a second press.
 
-The launcher's **Options** page has the same sound, vibration and pause settings, plus Skip intro movies.
+The launcher's main page has the same volume and vibration settings; its **More options** page has the FPS counter,
+Pause in the background and Skip intro movies.
 
 ### Screenshots, the FPS counter and the background pause
 
