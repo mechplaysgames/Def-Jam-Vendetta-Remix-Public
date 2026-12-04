@@ -12,3 +12,4 @@ onhost() { if [[ -f /run/.containerenv ]] && command -v distrobox-host-exec >/de
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview.png > /dev/null 2>&1 && echo "==> preview: launcher_preview.png" || echo "==> preview skipped (no display)"
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview_extras.png extras > /dev/null 2>&1 || true
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview_setup.png setup > /dev/null 2>&1 || true
+onhost "$PWD/DefJamLauncher" --selftest launcher_preview_controls.png controls > /dev/null 2>&1 || true

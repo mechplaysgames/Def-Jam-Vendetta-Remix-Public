@@ -195,7 +195,32 @@ With the exact-size output, a scale above what the screen can show is supersampl
 larger surface and area-filters it down. A fight is only 512 PS2 pixels wide, so on a 3840-wide screen 6x is
 3072 columns (below the screen) and 12x is 6144 (1.6 samples per pixel); polygon edges that stair-step at 6x
 come out smooth. Measured on an RTX 4090 in a fight: 10x holds 59.4-60 fps (one 58.6 reading in 80 s), 12x
-59-60 with dips to 57-58; the renderer thread is at about 60% either way (about 36% at 6x). 10x is the default. The launcher's resolution row offers 8x, 10x and 12x after 6x. The row names each step by the screen it fully covers (5x = "2K (2560 x 1440)", 8x = "4K (3840 x 2160)", 10x = "4K + smoother edges"); the renderer only scales by whole numbers, so an exact 3840 x 2160 buffer is not possible, and the picture is fitted to the window size either way. 12x is labelled "may slow down": in a Da Bridge fight (fullscreen 4K, 16:9) it averaged 59.0 with 5-second stretches down to 53 and audio underruns, where 10x held 59.8-60.
+59-60 with dips to 57-58; the renderer thread is at about 60% either way (about 36% at 6x). 10x is the default. The launcher's resolution row offers 8x, 10x and 12x after 6x. The row names each step by the screen it fully covers (5x = "2K (2560 x 1440)", 8x = "4K (3840 x 2160)", 10x = "4K + smoother edges"); the renderer only scales by whole numbers, so an exact 3840 x 2160 buffer is not possible, and the picture is fitted to the window size either way. 12x used to be labelled "may slow down": in a Da Bridge fight (fullscreen 4K, 16:9) it averaged 59.0 with 5-second stretches down to 53 and audio underruns, where 10x held 59.8-60. Fixed 2026-12-03, see "Palette loads and GPU readbacks" below.
+
+### Palette loads and GPU readbacks
+
+A palette load (TEX0 with CLD set) makes the GPU renderer write back any GPU-drawn pages the palette lies in, so
+the CPU backend reads current data. Each write-back is a readback, which waits for the GPU to finish everything
+queued so far, about 3-13 ms at 12x. On Da Bridge every frame had two that were not needed
+(`PS2X_GPU_TRACE=1` now prints each readback kind with its total wait in ms, and the palette loads by kind):
+
+- TEX0 writes with CLD=1 for 32-bit textures with CBP 0, which is inside the frame buffer. The GS loads a palette
+  only for indexed formats (PSMT8/8H/4/4HL/4HH), and the CPU backend already skipped the others; the GPU side now
+  does too.
+- 4-bit palettes at CBP 0x3fff, the last block of local memory. The sync took a 256 x 16 box from CBP, and
+  `forEachPage` adds the next page for a base that is not page aligned, which wrapped round to page 0, the frame
+  buffer. A CSM1 palette is now synced by the blocks it really occupies (64 to 1024 bytes from CBP), a CSM2
+  palette by its one row.
+
+With both, a 12x Da Bridge fight makes no readbacks: the GS thread went from about 60% busy to about 33%, "ee waits
+on gs" from up to 40% to about 6%, and over 5 minutes 59 of 65 five-second readings were 60.0 fps (the lower ones
+were at the fight's start and while full-size screenshots were taken) with one audio underrun.
+`PS2X_GPU_CLUTMODE=1` brings back the old box and `=2` the old behaviour for every CLD and format, for comparison.
+The blocky, pale far crowd on Da Bridge is the same in all three modes and is the game's own art: low-poly
+crowd models with 64 x 64 4-bit skins (bilinear, no mipmaps), which at 1x cover a few pixels each. The same
+figures at 1x and in the CPU renderer show the same white tops and raised arms; at 12x their texels are simply
+visible. Hi-res images off, sharpening off, and an experiment that left transparent texels out of the bilinear
+colour at cut-out edges (with a half-way alpha edge) made no visible difference to them, so nothing was changed.
 
 ### Widescreen menus: bars to the screen edges, song box pinned
 

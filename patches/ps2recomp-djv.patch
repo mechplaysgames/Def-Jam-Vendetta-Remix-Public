@@ -679,11 +679,58 @@ index 1823a39..9f375bb 100644
              case COP0_REG_ENTRYHI:
                  return fmt::format("ctx->cop0_entryhi = GPR_U32(ctx, {}) & 0xC00000FF;", rt);
              case COP0_REG_COMPARE:
+diff --git a/ps2xRecomp/src/lib/vu_translation_helpers.cpp b/ps2xRecomp/src/lib/vu_translation_helpers.cpp
+index 509fd07..5c9a1ba 100644
+--- a/ps2xRecomp/src/lib/vu_translation_helpers.cpp
++++ b/ps2xRecomp/src/lib/vu_translation_helpers.cpp
+@@ -75,21 +75,23 @@ namespace ps2recomp
+         uint8_t fs_reg = inst.rd;
+         uint8_t ft_reg = inst.rt;
+ 
+-        return fmt::format("{{ float fs = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = (ft != 0.0f) ? (fs / ft) : 0.0f; }}", fs_reg, fs_reg, fsf, ft_reg, ft_reg, ftf);
++        return fmt::format("{{ float fs = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = ps2_vu0_div(fs, ft); }}", fs_reg, fs_reg, fsf, ft_reg, ft_reg, ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VSQRT(const Instruction &inst)
+     {
+         uint8_t ftf = inst.vectorInfo.ftf;
+         uint8_t ft_reg = inst.rt;
+-        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = sqrtf(std::max(0.0f, ft)); }}", ft_reg, ft_reg, ftf);
++        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = ps2_vu0_sqrt(ft); }}", ft_reg, ft_reg, ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VRSQRT(const Instruction &inst)
+     {
++        uint8_t fsf = inst.vectorInfo.fsf;
+         uint8_t ftf = inst.vectorInfo.ftf;
++        uint8_t fs_reg = inst.rd;
+         uint8_t ft_reg = inst.rt;
+-        return fmt::format("{{ float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = (ft > 0.0f) ? (1.0f / sqrtf(ft)) : 0.0f; }}", ft_reg, ft_reg, ftf);
++        return fmt::format("{{ float fs = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); float ft = _mm_cvtss_f32(_mm_shuffle_ps(ctx->vu0_vf[{}], ctx->vu0_vf[{}], _MM_SHUFFLE(0,0,0,{}))); ctx->vu0_q = ps2_vu0_rsqrt(fs, ft); }}", fs_reg, fs_reg, fsf, ft_reg, ft_reg, ftf);
+     }
+ 
+     std::string CodeGenerator::translateVU_VMTIR(const Instruction &inst)
+@@ -755,7 +757,7 @@ namespace ps2recomp
+ 
+         return fmt::format("{{ __m128 src = ctx->vu0_vf[{}]; "
+                            "src = _mm_mul_ps(src, _mm_set1_ps({})); "
+-                           "__m128i res_i = _mm_cvttps_epi32(src); "
++                           "__m128i res_i = ps2_vu0_ftoi(src); "
+                            "__m128 res = _mm_castsi128_ps(res_i); "
+                            "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
+                            "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}",
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 1d95b1f..519d7b3 100644
+index 1d95b1f..a789152 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
-@@ -384,6 +384,7 @@ add_library(ps2_runtime STATIC
+@@ -379,11 +379,14 @@ add_library(ps2_runtime STATIC
+     src/lib/game_overrides.cpp
+     src/lib/gs/ps2_gif_arbiter.cpp
+     src/lib/ps2_audio.cpp
++    src/lib/ps2_wincrash.cpp
++    src/lib/ps2_rumble.cpp
+     src/lib/ps2_audio_vag.cpp
+     src/lib/ps2_audio_stream.cpp
      src/lib/gs/ps2_gs_memory.cpp
      src/lib/gs/gs_frontend.cpp
      src/lib/gs/gs_cpu_backend.cpp
@@ -691,7 +738,7 @@ index 1d95b1f..519d7b3 100644
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
      src/lib/ps2_ipu.cpp
-@@ -395,6 +396,7 @@ add_library(ps2_runtime STATIC
+@@ -395,6 +398,7 @@ add_library(ps2_runtime STATIC
      src/lib/vu/ps2_vu1_core.cpp
      src/lib/vu/ps2_vu1_upper.cpp
      src/lib/vu/ps2_vu1_lower.cpp
@@ -699,7 +746,7 @@ index 1d95b1f..519d7b3 100644
      src/lib/games_database.cpp
  )
  
-@@ -610,3 +612,10 @@ endif()
+@@ -610,3 +614,10 @@ endif()
  install(DIRECTORY include/
      DESTINATION include
  )
@@ -745,7 +792,7 @@ index 06d1dc1..488dd65 100644
  
      struct EeExitHandlerRegistration
 diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
-index 65be538..a1c9d48 100644
+index 65be538..1866ac0 100644
 --- a/ps2xRuntime/include/ps2_runtime_macros.h
 +++ b/ps2xRuntime/include/ps2_runtime_macros.h
 @@ -1,6 +1,7 @@
@@ -756,7 +803,60 @@ index 65be538..a1c9d48 100644
  #include <cmath>
  #include <cstring>
  #include <bit>
-@@ -715,8 +716,8 @@ inline __m128i ps2_psubsw(__m128i a, __m128i b)
+@@ -293,6 +294,52 @@ inline float ps2_fmul(float a, float b)
+     return ps2_fnormal(r) ? r : ps2_fmul_slow(a, b);
+ }
+ 
++
++// vu0macro_patch.py: VU0 macro DIV / SQRT / RSQRT / FTOI with VU results. Operands: exponent 255 is +-max,
++// denormals are 0 (as the VU1 interpreter's normalizeOperand); results are never NaN or infinity.
++inline float ps2_vu_operand(float v)
++{
++    const uint32_t b = std::bit_cast<uint32_t>(v);
++    const uint32_t e = (b >> 23) & 0xFFu;
++    if (e == 0u)
++        return std::bit_cast<float>(b & 0x80000000u);
++    if (e == 0xFFu)
++        return std::bit_cast<float>((b & 0x80000000u) | 0x7F7FFFFFu);
++    return v;
++}
++inline float ps2_vu0_div(float fs, float ft)
++{
++    fs = ps2_vu_operand(fs);
++    ft = ps2_vu_operand(ft);
++    if (ft == 0.0f)
++        return std::signbit(fs) != std::signbit(ft) ? -3.402823466e38f : 3.402823466e38f;
++    return ps2_vu_operand(fs / ft);
++}
++inline float ps2_vu0_sqrt(float ft)
++{
++    return std::sqrt(std::fabs(ps2_vu_operand(ft)));
++}
++inline float ps2_vu0_rsqrt(float fs, float ft)
++{
++    fs = ps2_vu_operand(fs);
++    const float den = std::sqrt(std::fabs(ps2_vu_operand(ft)));
++    if (den == 0.0f)
++        return std::signbit(fs) ? -3.402823466e38f : 3.402823466e38f;
++    return ps2_vu_operand(fs / den);
++}
++inline __m128i ps2_vu0_ftoi(__m128 scaled)
++{
++    alignas(16) float in[4];
++    alignas(16) int32_t out[4];
++    _mm_store_ps(in, scaled);
++    for (int i = 0; i < 4; ++i)
++    {
++        const float v = ps2_vu_operand(in[i]);
++        out[i] = v >= 2147483648.0f ? INT32_MAX : (v <= -2147483648.0f ? INT32_MIN : static_cast<int32_t>(v));
++    }
++    return _mm_load_si128(reinterpret_cast<const __m128i *>(out));
++}
++
+ inline float ps2_fdiv(float a, float b)
+ {
+     const float r = a / b;
+@@ -715,8 +762,8 @@ inline __m128i ps2_psubsw(__m128i a, __m128i b)
  #define PS2_PCEQB(a, b) _mm_cmpeq_epi8((__m128i)(a), (__m128i)(b))
  
  // Packed Absolute (PABS)
@@ -767,7 +867,7 @@ index 65be538..a1c9d48 100644
  #define PS2_PABSB(a) _mm_abs_epi8((__m128i)(a))
  
  // Packed Pack (PPAC) - Packs larger elements into smaller ones
-@@ -766,8 +767,10 @@ inline __m128i ps2_ppacb(__m128i rs, __m128i rt)
+@@ -766,8 +813,10 @@ inline __m128i ps2_ppacb(__m128i rs, __m128i rt)
  #define PS2_PPACB(a, b) ps2_ppacb((__m128i)(a), (__m128i)(b))
  
  // Packed Interleave (PINT)
@@ -780,7 +880,7 @@ index 65be538..a1c9d48 100644
  
  // Packed Multiply-Add (PMADD)
  #define PS2_PMADDW(a, b) _mm_add_epi32(_mm_mullo_epi32(_mm_shuffle_epi32((__m128i)(a), _MM_SHUFFLE(1, 0, 3, 2)), _mm_shuffle_epi32((__m128i)(b), _MM_SHUFFLE(1, 0, 3, 2))), _mm_mullo_epi32(_mm_shuffle_epi32((__m128i)(a), _MM_SHUFFLE(3, 2, 1, 0)), _mm_shuffle_epi32((__m128i)(b), _MM_SHUFFLE(3, 2, 1, 0))))
-@@ -921,24 +924,47 @@ inline void ps2_pmthl_lw(Ctx *ctx, __m128i value)
+@@ -921,24 +970,47 @@ inline void ps2_pmthl_lw(Ctx *ctx, __m128i value)
  #define FPU_FLOOR_W_S(a) ((int32_t)floorf((float)(a)))
  #define FPU_CVT_S_W(a) ((float)(int32_t)(a))
  #define FPU_CVT_S_L(a) ((float)(int64_t)(a))
@@ -843,7 +943,7 @@ index 65be538..a1c9d48 100644
  
  // QFSRV: Quadword Funnel Shift Right Variable
  // Concatenates rs || rt (256 bits) and right-shifts by SA bits, taking lower 128 bits.
-@@ -1023,9 +1049,10 @@ inline __m128i ps2_qfsrv(__m128i rs, __m128i rt, uint32_t sa)
+@@ -1023,9 +1095,10 @@ inline __m128i ps2_qfsrv(__m128i rs, __m128i rt, uint32_t sa)
  }
  #define PS2_QFSRV(rs, rt, sa) ps2_qfsrv((__m128i)(rs), (__m128i)(rt), (uint32_t)(sa))
  #define PS2_PCPYLD(rs, rt) _mm_unpacklo_epi64(rt, rs)
@@ -857,6 +957,284 @@ index 65be538..a1c9d48 100644
  
  // Additional VU0 operations
  #define PS2_VSQRT(x) sqrtf(x)
+diff --git a/ps2xRuntime/include/ps2x_controls.h b/ps2xRuntime/include/ps2x_controls.h
+new file mode 100644
+index 0000000..af22832
+--- /dev/null
++++ b/ps2xRuntime/include/ps2x_controls.h
+@@ -0,0 +1,272 @@
++// Button mapping shared by the launcher and the game (tools/input/ps2x_controls.h).
++//
++// Each PS2 button can be pressed by up to two keyboard keys and one controller button. The mapping is kept in
++// controls.cfg in the game folder; a missing file or line means the default for that button. Key codes are
++// raylib's KEY_* values (the same numbers as GLFW's). Controller buttons are named by their position on an
++// Xbox-style pad, the way SDL / GLFW gamepad mappings name them, so the same file works for any controller.
++//
++// The game copies this file into the PS2Recomp tree (tools/scripts/controls_patch.py); run that again after
++// editing it. Only standard C++ here: the launcher and the game include it next to raylib.
++#pragma once
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <string>
++
++namespace ps2x_controls
++{
++    enum Button { Up, Down, Left, Right, Cross, Circle, Square, Triangle, L1, R1, L2, R2, L3, R3, Start, Select, ButtonCount };
++
++    inline const char *const kButtonId[ButtonCount] = {"up", "down", "left", "right", "cross", "circle", "square", "triangle",
++                                                        "l1", "r1", "l2", "r2", "l3", "r3", "start", "select"};
++    inline const char *const kButtonLabel[ButtonCount] = {"UP", "DOWN", "LEFT", "RIGHT", "CROSS", "CIRCLE", "SQUARE", "TRIANGLE",
++                                                          "L1", "R1", "L2", "R2", "L3", "R3", "START", "SELECT"};
++    // Bits of the PS2 pad's button word (the bit is cleared while the button is held).
++    inline const uint16_t kButtonMask[ButtonCount] = {0x0010, 0x0040, 0x0080, 0x0020, 0x4000, 0x2000, 0x8000, 0x1000,
++                                                      0x0400, 0x0800, 0x0100, 0x0200, 0x0002, 0x0004, 0x0008, 0x0001};
++
++    // Controller inputs: GLFW gamepad buttons 0-14 in GLFW's order, then the two triggers.
++    enum PadInput { PadA, PadB, PadX, PadY, PadLB, PadRB, PadBack, PadStart, PadGuide, PadLS, PadRS,
++                    PadDUp, PadDRight, PadDDown, PadDLeft, PadLT, PadRT, PadInputCount, PadNone = -1 };
++    inline const char *const kPadId[PadInputCount] = {"a", "b", "x", "y", "lb", "rb", "back", "start", "guide", "ls", "rs",
++                                                      "dpup", "dpright", "dpdown", "dpleft", "lt", "rt"};
++    inline const char *const kPadLabel[PadInputCount] = {"A", "B", "X", "Y", "LB", "RB", "Back", "Start", "Guide", "L-stick click", "R-stick click",
++                                                         "D-pad up", "D-pad right", "D-pad down", "D-pad left", "LT", "RT"};
++
++    // Keys that already do something else and cannot be mapped: settings panel, GS capture, debug panel, fullscreen.
++    inline bool keyReserved(int key) { return key == 290 || key == 291 || key == 292 || key == 300; } // F1 F2 F3 F11
++
++    struct Binding
++    {
++        int key[2] = {0, 0}; // 0: none
++        int pad = PadNone;
++    };
++
++    struct Map
++    {
++        Binding b[ButtonCount];
++        bool operator==(const Map &o) const
++        {
++            for (int i = 0; i < ButtonCount; ++i)
++                if (b[i].key[0] != o.b[i].key[0] || b[i].key[1] != o.b[i].key[1] || b[i].pad != o.b[i].pad)
++                    return false;
++            return true;
++        }
++        bool operator!=(const Map &o) const { return !(*this == o); }
++    };
++
++    // The layout the game always had: arrows or WASD for the D-pad, X/Space, C/Esc, Z, V, Q, E, the Shift keys,
++    // Enter and Tab; controller buttons by position (A = Cross, B = Circle, X = Square, Y = Triangle).
++    inline Map defaults()
++    {
++        Map m;
++        const int keys[ButtonCount][2] = {{265, 87}, {264, 83}, {263, 65}, {262, 68}, {88, 32}, {67, 256}, {90, 320}, {86, 321},
++                                          {81, 0}, {69, 0}, {340, 0}, {344, 0}, {0, 0}, {0, 0}, {257, 0}, {258, 0}};
++        const int pads[ButtonCount] = {PadDUp, PadDDown, PadDLeft, PadDRight, PadA, PadB, PadX, PadY,
++                                       PadLB, PadRB, PadLT, PadRT, PadLS, PadRS, PadStart, PadBack};
++        for (int i = 0; i < ButtonCount; ++i)
++        {
++            m.b[i].key[0] = keys[i][0];
++            m.b[i].key[1] = keys[i][1];
++            m.b[i].pad = pads[i];
++        }
++        return m;
++    }
++
++    inline std::string keyName(int key)
++    {
++        if (key >= 65 && key <= 90) return std::string(1, static_cast<char>(key));
++        if (key >= 48 && key <= 57) return std::string(1, static_cast<char>(key));
++        if (key >= 290 && key <= 301) return "F" + std::to_string(key - 289);
++        if (key >= 320 && key <= 329) return "Num " + std::to_string(key - 320);
++        switch (key)
++        {
++        case 0: return "-";
++        case 32: return "Space";
++        case 39: return "'";
++        case 44: return ",";
++        case 45: return "-";
++        case 46: return ".";
++        case 47: return "/";
++        case 59: return ";";
++        case 61: return "=";
++        case 91: return "[";
++        case 92: return "\\";
++        case 93: return "]";
++        case 96: return "`";
++        case 256: return "Esc";
++        case 257: return "Enter";
++        case 258: return "Tab";
++        case 259: return "Backspace";
++        case 260: return "Insert";
++        case 261: return "Delete";
++        case 262: return "Right";
++        case 263: return "Left";
++        case 264: return "Down";
++        case 265: return "Up";
++        case 266: return "Page Up";
++        case 267: return "Page Down";
++        case 268: return "Home";
++        case 269: return "End";
++        case 280: return "Caps Lock";
++        case 330: return "Num .";
++        case 331: return "Num /";
++        case 332: return "Num *";
++        case 333: return "Num -";
++        case 334: return "Num +";
++        case 335: return "Num Enter";
++        case 340: return "L-Shift";
++        case 341: return "L-Ctrl";
++        case 342: return "L-Alt";
++        case 344: return "R-Shift";
++        case 345: return "R-Ctrl";
++        case 346: return "R-Alt";
++        default: return "Key " + std::to_string(key);
++        }
++    }
++
++    inline std::string keysText(const Binding &b)
++    {
++        if (b.key[0] == 0 && b.key[1] == 0) return "-";
++        if (b.key[1] == 0) return keyName(b.key[0]);
++        if (b.key[0] == 0) return keyName(b.key[1]);
++        return keyName(b.key[0]) + ", " + keyName(b.key[1]);
++    }
++
++    inline const char *padText(const Binding &b) { return b.pad >= 0 && b.pad < PadInputCount ? kPadLabel[b.pad] : "-"; }
++
++    // Give `button` the key `key` (replacing its keys) and take that key away from every other button.
++    inline void bindKey(Map &m, int button, int key)
++    {
++        for (int i = 0; i < ButtonCount; ++i)
++            for (int k = 0; k < 2; ++k)
++                if (m.b[i].key[k] == key)
++                    m.b[i].key[k] = 0;
++        m.b[button].key[0] = key;
++        m.b[button].key[1] = 0;
++    }
++
++    // Give `button` the controller input `pad` and take it away from every other button.
++    inline void bindPad(Map &m, int button, int pad)
++    {
++        for (int i = 0; i < ButtonCount; ++i)
++            if (m.b[i].pad == pad)
++                m.b[i].pad = PadNone;
++        m.b[button].pad = pad;
++    }
++
++    inline Map load(const char *path = "controls.cfg")
++    {
++        Map m = defaults();
++        FILE *f = std::fopen(path, "r");
++        if (!f)
++            return m;
++        char line[256];
++        while (std::fgets(line, sizeof(line), f))
++        {
++            if (char *hash = std::strchr(line, '#'))
++                *hash = 0;
++            char name[32] = "";
++            int used = 0;
++            if (std::sscanf(line, " %31[a-z0-9] =%n", name, &used) < 1 || used == 0)
++                continue;
++            int button = -1;
++            for (int i = 0; i < ButtonCount; ++i)
++                if (std::strcmp(name, kButtonId[i]) == 0)
++                    button = i;
++            if (button < 0)
++                continue;
++            Binding b;
++            int nkeys = 0;
++            const char *p = line + used;
++            char tok[32];
++            int n = 0;
++            while (std::sscanf(p, " %31s%n", tok, &n) == 1)
++            {
++                p += n;
++                if (std::strncmp(tok, "key:", 4) == 0)
++                {
++                    const int key = std::atoi(tok + 4);
++                    if (key > 0 && key < 512 && !keyReserved(key) && nkeys < 2)
++                        b.key[nkeys++] = key;
++                }
++                else if (std::strncmp(tok, "pad:", 4) == 0)
++                {
++                    for (int i = 0; i < PadInputCount; ++i)
++                        if (std::strcmp(tok + 4, kPadId[i]) == 0)
++                            b.pad = i;
++                }
++            }
++            m.b[button] = b;
++        }
++        std::fclose(f);
++        return m;
++    }
++
++    inline bool save(const Map &m, const char *path = "controls.cfg")
++    {
++        FILE *f = std::fopen(path, "w");
++        if (!f)
++            return false;
++        std::fprintf(f, "# Button mapping for Def Jam Vendetta, set in the launcher or the in-game settings panel (F1).\n");
++        std::fprintf(f, "# <ps2 button> = key:<raylib key code> (up to two) pad:<controller button>. Delete this file for the defaults.\n");
++        for (int i = 0; i < ButtonCount; ++i)
++        {
++            std::fprintf(f, "%s =", kButtonId[i]);
++            for (int k = 0; k < 2; ++k)
++                if (m.b[i].key[k] > 0)
++                    std::fprintf(f, " key:%d", m.b[i].key[k]);
++            if (m.b[i].pad >= 0 && m.b[i].pad < PadInputCount)
++                std::fprintf(f, " pad:%s", kPadId[m.b[i].pad]);
++            std::fprintf(f, "   # %s / %s\n", keysText(m.b[i]).c_str(), padText(m.b[i]));
++        }
++        std::fclose(f);
++        return true;
++    }
++
++    // The mapping the game reads its input with. load() once, set() after the settings panel changes it.
++    inline std::mutex &liveLock()
++    {
++        static std::mutex lock;
++        return lock;
++    }
++    inline Map &liveMap()
++    {
++        static Map map = load();
++        return map;
++    }
++    inline Map current()
++    {
++        std::lock_guard<std::mutex> g(liveLock());
++        return liveMap();
++    }
++    inline void set(const Map &m)
++    {
++        std::lock_guard<std::mutex> g(liveLock());
++        liveMap() = m;
++    }
++
++    // PS2 buttons held, as a mask of kButtonMask bits, from a key-state function and a controller state
++    // (GLFW layout: 15 buttons, then the left and right trigger axes, -1 released .. 1 fully pressed).
++    template <typename KeyDown>
++    uint16_t pressed(const Map &m, KeyDown keyDown, const unsigned char *padButtons, float leftTrigger, float rightTrigger)
++    {
++        uint16_t mask = 0;
++        for (int i = 0; i < ButtonCount; ++i)
++        {
++            const Binding &b = m.b[i];
++            bool on = (b.key[0] > 0 && keyDown(b.key[0])) || (b.key[1] > 0 && keyDown(b.key[1]));
++            if (!on && padButtons && b.pad >= 0)
++            {
++                if (b.pad < 15) on = padButtons[b.pad] != 0;
++                else if (b.pad == PadLT) on = leftTrigger > 0.0f;
++                else if (b.pad == PadRT) on = rightTrigger > 0.0f;
++            }
++            if (on)
++                mask |= kButtonMask[i];
++        }
++        return mask;
++    }
++}
 diff --git a/ps2xRuntime/include/runtime/ee_scheduler.h b/ps2xRuntime/include/runtime/ee_scheduler.h
 index cfacd16..c09e42d 100644
 --- a/ps2xRuntime/include/runtime/ee_scheduler.h
@@ -2262,10 +2640,10 @@ index 564d873..5b12b7c 100644
          }
          setReturnS32(ctx, 0);
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
-index b9551a3..d5daf3f 100644
+index b9551a3..a690bf3 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
-@@ -1,6 +1,169 @@
+@@ -1,6 +1,191 @@
  #include "Common.h"
  #include "Pad.h"
  
@@ -2391,6 +2769,26 @@ index b9551a3..d5daf3f 100644
 +    }
 +}
 +
++// First GLFW joystick (any slot) with a gamepad mapping: its 15 buttons (GLFW order) and 6 axes (controls_patch.py).
++bool ps2xReadGlfwGamepadRaw(unsigned char buttons[15], float axes[6])
++{
++    static uint32_t calls = 0;
++    if ((calls++ % 600u) == 0u)
++        ps2xAutoMapXpadDevices();
++    for (int j = GLFW_JOYSTICK_1; j <= GLFW_JOYSTICK_LAST; ++j)
++    {
++        GLFWgamepadstate st;
++        if (!glfwJoystickIsGamepad(j) || !glfwGetGamepadState(j, &st))
++            continue;
++        for (int b = 0; b < 15; ++b)
++            buttons[b] = st.buttons[b] == GLFW_PRESS ? 1u : 0u;
++        for (int a = 0; a < 6; ++a)
++            axes[a] = st.axes[a];
++        return true;
++    }
++    return false;
++}
++
 +// First GLFW joystick (any slot) with a gamepad mapping: fills PS2 button bits to clear and sticks.
 +bool ps2xReadGlfwGamepad(uint16_t &pressedMask, float &lx, float &ly, float &rx, float &ry)
 +{
@@ -2432,10 +2830,12 @@ index b9551a3..d5daf3f 100644
 +    return false;
 +}
 +
++void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now); // ps2_rumble.cpp
++void ps2xRumbleTick(double now); // ps2_rumble.cpp
  namespace ps2_stubs
  {
      namespace
-@@ -102,6 +265,9 @@ namespace ps2_stubs
+@@ -102,6 +287,9 @@ namespace ps2_stubs
  
          int findFirstGamepad()
          {
@@ -2445,7 +2845,7 @@ index b9551a3..d5daf3f 100644
              for (int i = 0; i < 4; ++i)
              {
                  if (IsGamepadAvailable(i))
-@@ -156,6 +322,66 @@ namespace ps2_stubs
+@@ -156,6 +344,66 @@ namespace ps2_stubs
              setButton(state, kPadBtnStart, IsGamepadButtonDown(gamepad, GAMEPAD_BUTTON_MIDDLE_RIGHT));
          }
  
@@ -2512,7 +2912,7 @@ index b9551a3..d5daf3f 100644
          void applyKeyboardState(PadInputState &state, bool allowAnalog)
          {
              if (!IsWindowReady())
-@@ -263,7 +489,7 @@ namespace ps2_stubs
+@@ -263,7 +511,7 @@ namespace ps2_stubs
          void fillPadStatus(uint8_t *data, const PadInputState &state, const PadPortState &portState)
          {
              std::memset(data, 0, 32);
@@ -2521,7 +2921,7 @@ index b9551a3..d5daf3f 100644
              data[2] = static_cast<uint8_t>(state.buttons & 0xFFu);
              data[3] = static_cast<uint8_t>((state.buttons >> 8) & 0xFFu);
              data[4] = state.rx;
-@@ -291,6 +517,8 @@ namespace ps2_stubs
+@@ -291,6 +539,8 @@ namespace ps2_stubs
                  return false;
              }
  
@@ -2530,7 +2930,7 @@ index b9551a3..d5daf3f 100644
              PadPortState portState;
              {
                  std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -326,11 +554,14 @@ namespace ps2_stubs
+@@ -326,11 +576,14 @@ namespace ps2_stubs
                      state.ly = backendData[7];
                      usedBackend = true;
                  }
@@ -2546,7 +2946,7 @@ index b9551a3..d5daf3f 100644
              }
  
              fillPadStatus(outData, state, portState);
-@@ -360,6 +591,7 @@ namespace ps2_stubs
+@@ -360,6 +613,7 @@ namespace ps2_stubs
  
      void scePadEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2554,7 +2954,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          {
-@@ -371,6 +603,7 @@ namespace ps2_stubs
+@@ -371,6 +625,7 @@ namespace ps2_stubs
  
      void scePadEnterPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2562,7 +2962,7 @@ index b9551a3..d5daf3f 100644
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
          PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
-@@ -389,6 +622,7 @@ namespace ps2_stubs
+@@ -389,6 +644,7 @@ namespace ps2_stubs
  
      void scePadExitPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2570,7 +2970,7 @@ index b9551a3..d5daf3f 100644
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
          PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
-@@ -407,6 +641,7 @@ namespace ps2_stubs
+@@ -407,6 +663,7 @@ namespace ps2_stubs
  
      void scePadGetButtonMask(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2578,7 +2978,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -418,6 +653,7 @@ namespace ps2_stubs
+@@ -418,6 +675,7 @@ namespace ps2_stubs
  
      void scePadGetDmaStr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2586,7 +2986,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -429,6 +665,7 @@ namespace ps2_stubs
+@@ -429,6 +687,7 @@ namespace ps2_stubs
  
      void scePadGetFrameCount(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2594,7 +2994,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          static std::atomic<uint32_t> frameCount{0};
-@@ -437,6 +674,7 @@ namespace ps2_stubs
+@@ -437,6 +696,7 @@ namespace ps2_stubs
  
      void scePadGetModVersion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2602,7 +3002,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          // Arbitrary non-zero module version.
-@@ -445,6 +683,7 @@ namespace ps2_stubs
+@@ -445,6 +705,7 @@ namespace ps2_stubs
  
      void scePadGetPortMax(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2610,7 +3010,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          setReturnS32(ctx, 2);
-@@ -452,6 +691,7 @@ namespace ps2_stubs
+@@ -452,6 +713,7 @@ namespace ps2_stubs
  
      void scePadGetReqState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2618,7 +3018,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -462,6 +702,7 @@ namespace ps2_stubs
+@@ -462,6 +724,7 @@ namespace ps2_stubs
  
      void scePadGetSlotMax(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2626,7 +3026,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          // Most games use one slot unless multitap is active.
-@@ -470,13 +711,14 @@ namespace ps2_stubs
+@@ -470,13 +733,14 @@ namespace ps2_stubs
  
      void scePadGetState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2642,7 +3042,7 @@ index b9551a3..d5daf3f 100644
          {
              if (portState->transientState != 0u)
              {
-@@ -493,6 +735,7 @@ namespace ps2_stubs
+@@ -493,6 +757,7 @@ namespace ps2_stubs
  
      void scePadInfoAct(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2650,7 +3050,7 @@ index b9551a3..d5daf3f 100644
          const int32_t act = static_cast<int32_t>(getRegU32(ctx, 6));
          std::lock_guard<std::mutex> lock(g_padStateMutex);
          const PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
-@@ -513,6 +756,7 @@ namespace ps2_stubs
+@@ -513,6 +778,7 @@ namespace ps2_stubs
  
      void scePadInfoComb(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2658,7 +3058,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          // No combined modes reported.
-@@ -521,6 +765,7 @@ namespace ps2_stubs
+@@ -521,6 +787,7 @@ namespace ps2_stubs
  
      void scePadInfoMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2666,7 +3066,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
  
-@@ -569,6 +814,7 @@ namespace ps2_stubs
+@@ -569,6 +836,7 @@ namespace ps2_stubs
  
      void scePadInfoPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2674,7 +3074,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -579,6 +825,7 @@ namespace ps2_stubs
+@@ -579,6 +847,7 @@ namespace ps2_stubs
  
      void scePadInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2682,7 +3082,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          {
-@@ -590,11 +837,13 @@ namespace ps2_stubs
+@@ -590,11 +859,13 @@ namespace ps2_stubs
  
      void scePadInit2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2696,7 +3096,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -615,6 +864,7 @@ namespace ps2_stubs
+@@ -615,6 +886,7 @@ namespace ps2_stubs
  
      void scePadPortOpen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2704,7 +3104,16 @@ index b9551a3..d5daf3f 100644
          (void)runtime;
          const uint32_t dmaAddr = getRegU32(ctx, 6);
          uint8_t *dmaStr = getMemPtr(rdram, dmaAddr);
-@@ -682,11 +932,21 @@ namespace ps2_stubs
+@@ -645,6 +917,8 @@ namespace ps2_stubs
+     void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         const int port = static_cast<int>(getRegU32(ctx, 4));
++        if (port == 0)
++            ps2xRumbleTick(GetTime());
+         const int slot = static_cast<int>(getRegU32(ctx, 5));
+         const uint32_t dataAddr = getRegU32(ctx, 6);
+         uint8_t *data = getMemPtr(rdram, dataAddr);
+@@ -682,11 +956,21 @@ namespace ps2_stubs
              }
          });
  
@@ -2726,23 +3135,51 @@ index b9551a3..d5daf3f 100644
          (void)runtime;
          const uint32_t state = getRegU32(ctx, 4);
          const uint32_t strAddr = getRegU32(ctx, 5);
-@@ -705,6 +965,7 @@ namespace ps2_stubs
+@@ -703,22 +987,49 @@ namespace ps2_stubs
+         setReturnS32(ctx, 0);
+     }
  
++    // Rumble (rumble_patch.py): which data byte of scePadSetActDirect drives which motor, per port
++    // (0 = small on/off motor, 1 = large motor, 0xff = none). Until a game sets it: byte 0 small, byte 1 large.
++    uint8_t g_ps2xActAlign[2][6] = {{0, 1, 0xff, 0xff, 0xff, 0xff}, {0, 1, 0xff, 0xff, 0xff, 0xff}};
++
      void scePadSetActAlign(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
+-        (void)rdram;
 +        ps2xPadTraceCall("scePadSetActAlign", ctx);
-         (void)rdram;
          (void)runtime;
++        const uint32_t port = getRegU32(ctx, 4);
++        if (const uint8_t *align = getMemPtr(rdram, getRegU32(ctx, 6)); align && port < 2u)
++            std::memcpy(g_ps2xActAlign[port], align, 6);
          setReturnS32(ctx, 1);
-@@ -712,6 +973,7 @@ namespace ps2_stubs
+     }
  
      void scePadSetActDirect(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
+-        (void)rdram;
 +        ps2xPadTraceCall("scePadSetActDirect", ctx);
-         (void)rdram;
          (void)runtime;
++        const uint32_t port = getRegU32(ctx, 4);
++        const uint8_t *data = getMemPtr(rdram, getRegU32(ctx, 6));
++        if (port == 0u && data)
++        {
++            uint8_t small = 0, large = 0;
++            for (int i = 0; i < 6; ++i)
++            {
++                if (g_ps2xActAlign[0][i] == 0u)
++                    small = data[i] != 0u ? 1u : 0u;
++                else if (g_ps2xActAlign[0][i] == 1u)
++                    large = data[i];
++            }
++            const char *name = nullptr;
++            if (IsWindowReady())
++                for (int j = GLFW_JOYSTICK_1; j <= GLFW_JOYSTICK_LAST && !name; ++j)
++                    if (glfwJoystickIsGamepad(j))
++                        name = glfwGetGamepadName(j);
++            ps2xRumbleSet(small, large, name, GetTime());
++        }
          setReturnS32(ctx, 1);
-@@ -719,6 +981,7 @@ namespace ps2_stubs
+     }
  
      void scePadSetButtonInfo(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2750,7 +3187,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -735,6 +998,7 @@ namespace ps2_stubs
+@@ -735,6 +1046,7 @@ namespace ps2_stubs
  
      void scePadSetMainMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2758,7 +3195,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -754,6 +1018,7 @@ namespace ps2_stubs
+@@ -754,6 +1066,7 @@ namespace ps2_stubs
  
      void scePadSetReqState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2766,7 +3203,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -769,6 +1034,7 @@ namespace ps2_stubs
+@@ -769,6 +1082,7 @@ namespace ps2_stubs
  
      void scePadSetVrefParam(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2774,7 +3211,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          setReturnS32(ctx, 1);
-@@ -776,6 +1042,7 @@ namespace ps2_stubs
+@@ -776,6 +1090,7 @@ namespace ps2_stubs
  
      void scePadSetWarningLevel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2782,7 +3219,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          setReturnS32(ctx, 0);
-@@ -783,6 +1050,7 @@ namespace ps2_stubs
+@@ -783,6 +1098,7 @@ namespace ps2_stubs
  
      void scePadStateIntToStr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2790,7 +3227,7 @@ index b9551a3..d5daf3f 100644
          (void)runtime;
          const uint32_t state = getRegU32(ctx, 4);
          const uint32_t strAddr = getRegU32(ctx, 5);
-@@ -818,6 +1086,7 @@ namespace ps2_stubs
+@@ -818,6 +1134,7 @@ namespace ps2_stubs
  
      void scePad2Init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2798,7 +3235,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          {
-@@ -833,11 +1102,13 @@ namespace ps2_stubs
+@@ -833,11 +1150,13 @@ namespace ps2_stubs
  
      void scePad2End(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2812,7 +3249,7 @@ index b9551a3..d5daf3f 100644
          (void)runtime;
          // scePad2SocketParam: { int option; int port; int slot; int number; }
          const uint32_t paramAddr = getRegU32(ctx, 4);
-@@ -881,6 +1152,7 @@ namespace ps2_stubs
+@@ -881,6 +1200,7 @@ namespace ps2_stubs
  
      void scePad2DeleteSocket(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2820,7 +3257,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          const uint32_t index = getRegU32(ctx, 4);
-@@ -896,6 +1168,7 @@ namespace ps2_stubs
+@@ -896,6 +1216,7 @@ namespace ps2_stubs
  
      void scePad2GetState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2828,7 +3265,7 @@ index b9551a3..d5daf3f 100644
          (void)rdram;
          (void)runtime;
          const uint32_t index = getRegU32(ctx, 4);
-@@ -906,6 +1179,7 @@ namespace ps2_stubs
+@@ -906,6 +1227,7 @@ namespace ps2_stubs
  
      void scePad2GetButtonProfile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -2836,7 +3273,7 @@ index b9551a3..d5daf3f 100644
          (void)runtime;
          const uint32_t index = getRegU32(ctx, 4);
          uint8_t *profile = getMemPtr(rdram, getRegU32(ctx, 5));
-@@ -923,6 +1197,7 @@ namespace ps2_stubs
+@@ -923,6 +1245,7 @@ namespace ps2_stubs
  
      void scePad2Read(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3816,7 +4253,7 @@ index 95f0c19..8622786 100644
              return timer.mode & (kEeTimerModeConfigMask | kEeTimerModeStatusMask);
          case kEeTimerCompareOffset:
 diff --git a/ps2xRuntime/src/lib/ps2_pad.cpp b/ps2xRuntime/src/lib/ps2_pad.cpp
-index 8590f14..4c4fb78 100644
+index 8590f14..35277a2 100644
 --- a/ps2xRuntime/src/lib/ps2_pad.cpp
 +++ b/ps2xRuntime/src/lib/ps2_pad.cpp
 @@ -2,6 +2,10 @@
@@ -3830,7 +4267,17 @@ index 8590f14..4c4fb78 100644
  namespace
  {
      constexpr uint8_t kPadAnalogMarker = 0x73;
-@@ -38,12 +42,35 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
+@@ -25,6 +29,9 @@ namespace
+     constexpr uint16_t PAD_L2 = 0x0100u;
+ }
+ 
++#include "ps2x_controls.h"
++bool ps2xReadGlfwGamepadRaw(unsigned char buttons[15], float axes[6]); // Pad.cpp (controls_patch.py)
++
+ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t size)
+ {
+     if (!data || size < 32)
+@@ -38,87 +45,45 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
      data[4] = data[5] = data[6] = data[7] = kPadStickCenter;
  
      uint16_t btns = 0xFFFFu;
@@ -3852,46 +4299,417 @@ index 8590f14..4c4fb78 100644
      { btns &= ~mask; };
  
 -    if (useGamepad)
-+    {
-+        uint16_t pressed = 0;
-+        float glx = 0.f, gly = 0.f, grx = 0.f, gry = 0.f;
-+        if (IsWindowReady() && ps2xReadGlfwGamepad(pressed, glx, gly, grx, gry))
-+        {
-+            btns &= static_cast<uint16_t>(~pressed);
-+            data[6] = static_cast<uint8_t>(128 + glx * 127);
-+            data[7] = static_cast<uint8_t>(128 + gly * 127);
-+            data[4] = static_cast<uint8_t>(128 + grx * 127);
-+            data[5] = static_cast<uint8_t>(128 + gry * 127);
-+        }
-+    }
-+    if (false && useGamepad)
++    // Buttons from the mapping in controls.cfg (controls_patch.py): keys and the first controller.
      {
-         if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_UP))
-             clearBit(PAD_UP);
-@@ -87,7 +114,8 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
-         data[4] = static_cast<uint8_t>(128 + rx * 127);
-         data[5] = static_cast<uint8_t>(128 + ry * 127);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_UP))
+-            clearBit(PAD_UP);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_DOWN))
+-            clearBit(PAD_DOWN);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_LEFT))
+-            clearBit(PAD_LEFT);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_FACE_RIGHT))
+-            clearBit(PAD_RIGHT);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_FACE_DOWN))
+-            clearBit(PAD_CROSS);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT))
+-            clearBit(PAD_CIRCLE);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_FACE_LEFT))
+-            clearBit(PAD_SQUARE);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_FACE_UP))
+-            clearBit(PAD_TRIANGLE);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_TRIGGER_1))
+-            clearBit(PAD_L1);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_TRIGGER_1))
+-            clearBit(PAD_R1);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_TRIGGER_2))
+-            clearBit(PAD_L2);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_TRIGGER_2))
+-            clearBit(PAD_R2);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_MIDDLE_RIGHT))
+-            clearBit(PAD_START);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_MIDDLE_LEFT))
+-            clearBit(PAD_SELECT);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_LEFT_THUMB))
+-            clearBit(PAD_L3);
+-        if (IsGamepadButtonDown(kGamepad, GAMEPAD_BUTTON_RIGHT_THUMB))
+-            clearBit(PAD_R3);
+-
+-        float lx = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_LEFT_X);
+-        float ly = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_LEFT_Y);
+-        float rx = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_X);
+-        float ry = GetGamepadAxisMovement(kGamepad, GAMEPAD_AXIS_RIGHT_Y);
+-        data[6] = static_cast<uint8_t>(128 + lx * 127);
+-        data[7] = static_cast<uint8_t>(128 + ly * 127);
+-        data[4] = static_cast<uint8_t>(128 + rx * 127);
+-        data[5] = static_cast<uint8_t>(128 + ry * 127);
++        unsigned char padButtons[15] = {};
++        float padAxes[6] = {0.f, 0.f, 0.f, 0.f, -1.f, -1.f};
++        const bool havePad = IsWindowReady() && ps2xReadGlfwGamepadRaw(padButtons, padAxes);
++        if (havePad)
++        {
++            data[6] = static_cast<uint8_t>(128 + padAxes[0] * 127);
++            data[7] = static_cast<uint8_t>(128 + padAxes[1] * 127);
++            data[4] = static_cast<uint8_t>(128 + padAxes[2] * 127);
++            data[5] = static_cast<uint8_t>(128 + padAxes[3] * 127);
++        }
++        const ps2x_controls::Map map = ps2x_controls::current();
++        const uint16_t held = ps2x_controls::pressed(
++            map, [](int key) { return IsWindowReady() && IsKeyDown(key); }, havePad ? padButtons : nullptr, padAxes[4], padAxes[5]);
++        btns &= static_cast<uint16_t>(~held);
      }
 -    else
-+    // The keyboard is always read too: Steam Input / virtual pads often register as gamepad 0 on desktop
-+    // Linux, which previously disabled keyboard input entirely.
-     {
-         if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
-             clearBit(PAD_UP);
-@@ -119,6 +147,11 @@ bool PSPadBackend::readState(int /*port*/, int /*slot*/, uint8_t *data, size_t s
-             clearBit(PAD_SELECT);
-     }
- 
++
 +    if (ps2xMenuBlocksInput())
-+    {
+     {
+-        if (IsKeyDown(KEY_UP) || IsKeyDown(KEY_W))
+-            clearBit(PAD_UP);
+-        if (IsKeyDown(KEY_DOWN) || IsKeyDown(KEY_S))
+-            clearBit(PAD_DOWN);
+-        if (IsKeyDown(KEY_LEFT) || IsKeyDown(KEY_A))
+-            clearBit(PAD_LEFT);
+-        if (IsKeyDown(KEY_RIGHT) || IsKeyDown(KEY_D))
+-            clearBit(PAD_RIGHT);
+-        if (IsKeyDown(KEY_X) || IsKeyDown(KEY_SPACE))
+-            clearBit(PAD_CROSS);
+-        if (IsKeyDown(KEY_C) || IsKeyDown(KEY_ESCAPE))
+-            clearBit(PAD_CIRCLE);
+-        if (IsKeyDown(KEY_Z) || IsKeyDown(KEY_KP_0))
+-            clearBit(PAD_SQUARE);
+-        if (IsKeyDown(KEY_V) || IsKeyDown(KEY_KP_1))
+-            clearBit(PAD_TRIANGLE);
+-        if (IsKeyDown(KEY_Q))
+-            clearBit(PAD_L1);
+-        if (IsKeyDown(KEY_E))
+-            clearBit(PAD_R1);
+-        if (IsKeyDown(KEY_LEFT_SHIFT))
+-            clearBit(PAD_L2);
+-        if (IsKeyDown(KEY_RIGHT_SHIFT))
+-            clearBit(PAD_R2);
+-        if (IsKeyDown(KEY_ENTER))
+-            clearBit(PAD_START);
+-        if (IsKeyDown(KEY_TAB))
+-            clearBit(PAD_SELECT);
 +        btns = 0xFFFFu;
 +        data[4] = data[5] = data[6] = data[7] = kPadStickCenter;
-+    }
+     }
+-
      data[2] = static_cast<uint8_t>(btns & 0xFF);
      data[3] = static_cast<uint8_t>(btns >> 8);
      return true;
+diff --git a/ps2xRuntime/src/lib/ps2_rumble.cpp b/ps2xRuntime/src/lib/ps2_rumble.cpp
+new file mode 100644
+index 0000000..adbb9ca
+--- /dev/null
++++ b/ps2xRuntime/src/lib/ps2_rumble.cpp
+@@ -0,0 +1,306 @@
++// Controller rumble for the game's DualShock 2 motors (tools/input/ps2x_rumble.cpp, copied into the runtime by
++// tools/scripts/rumble_patch.py).
++//
++// The game drives the pad's two motors with scePadSetActDirect: a small one that is on or off and a large one
++// with a strength of 0-255. Pad.cpp passes those values here for the first pad, and they go to the first
++// controller: on Linux through the kernel's force-feedback interface (/dev/input/event*, FF_RUMBLE), on Windows
++// through XInput. Small motor -> the controller's weak (high-frequency) motor at full strength, large motor ->
++// its strong motor. No extra library: both are part of the system.
++// PS2X_RUMBLE=0 turns it off; ps2xRumbleEnable() switches it while running (settings panel).
++//
++// The motors must never be left running. On Linux each command lasts kHoldSeconds and ps2xRumbleTick (called
++// from scePadRead every frame) renews it, so the motors stop by themselves when the game stops reading the pad
++// or closes. "Stop" is sent again every 0.1 s for 0.6 s, because a pad on a wireless dongle can miss a single
++// one and keep buzzing. Both systems also stop the motors at a normal exit.
++#include <atomic>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <string>
++
++#if defined(__linux__)
++#include <cerrno>
++#include <dirent.h>
++#include <fcntl.h>
++#include <linux/input.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++#elif defined(_WIN32)
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#endif
++
++namespace
++{
++    std::atomic<int> g_enabled{-1}; // -1: not read from PS2X_RUMBLE yet
++    std::mutex g_lock;
++    bool traceOn()
++    {
++        static const bool on = [] { const char *v = std::getenv("PS2X_RUMBLE_TRACE"); return v && v[0] == '1'; }();
++        return on;
++    }
++    uint8_t g_small = 0, g_large = 0; // what the controller is doing now
++    double g_lastPlay = 0.0;           // when the running command was last sent
++    double g_stopUntil = 0.0;          // keep repeating "stop" until then: a wireless pad can miss one
++    constexpr double kHoldSeconds = 0.3;
++    void stopAtExit();
++
++    bool enabled()
++    {
++        int e = g_enabled.load(std::memory_order_relaxed);
++        if (e < 0)
++        {
++            const char *v = std::getenv("PS2X_RUMBLE");
++            e = (v && v[0] == '0') ? 0 : 1;
++            g_enabled.store(e, std::memory_order_relaxed);
++        }
++        return e != 0;
++    }
++
++#if defined(__linux__)
++    int g_fd = -1;
++    int g_effect = -1;
++    double g_nextScan = 0.0;
++    std::string g_name;
++
++    bool hasRumble(int fd)
++    {
++        unsigned long ff[(FF_MAX + 8 * sizeof(unsigned long)) / (8 * sizeof(unsigned long))] = {};
++        if (ioctl(fd, EVIOCGBIT(EV_FF, sizeof(ff)), ff) < 0)
++            return false;
++        const size_t bits = 8 * sizeof(unsigned long);
++        return (ff[FF_RUMBLE / bits] >> (FF_RUMBLE % bits)) & 1ul;
++    }
++
++    // The event device of the controller in use: the rumble-capable device whose name matches the controller
++    // GLFW reports, else the first rumble-capable one.
++    void openDevice(const char *wanted, double now)
++    {
++        if (g_fd >= 0 || now < g_nextScan)
++            return;
++        g_nextScan = now + 5.0; // do not rescan /dev/input every frame when there is nothing to find
++        DIR *d = opendir("/dev/input");
++        if (!d)
++            return;
++        int best = -1;
++        bool bestMatch = false;
++        std::string bestName;
++        while (const dirent *e = readdir(d))
++        {
++            if (std::strncmp(e->d_name, "event", 5) != 0)
++                continue;
++            const std::string path = std::string("/dev/input/") + e->d_name;
++            const int fd = open(path.c_str(), O_RDWR | O_CLOEXEC | O_NONBLOCK);
++            if (fd < 0)
++            {
++                if (traceOn())
++                {
++                    const int err = errno;
++                    char name[256] = "";
++                    const int ro = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
++                    if (ro >= 0)
++                    {
++                        ioctl(ro, EVIOCGNAME(sizeof(name)), name);
++                        close(ro);
++                    }
++                    std::fprintf(stderr, "[rumble] %s \"%s\": cannot open for writing (%s)\n", e->d_name, name, std::strerror(err));
++                }
++                continue;
++            }
++            char name[256] = "";
++            ioctl(fd, EVIOCGNAME(sizeof(name)), name);
++            if (traceOn())
++                std::fprintf(stderr, "[rumble] %s \"%s\": rumble %s\n", e->d_name, name, hasRumble(fd) ? "yes" : "no");
++            const bool match = wanted && wanted[0] && std::strstr(name, wanted) != nullptr;
++            if (hasRumble(fd) && (best < 0 || (match && !bestMatch)))
++            {
++                if (best >= 0)
++                    close(best);
++                best = fd;
++                bestMatch = match;
++                bestName = name;
++            }
++            else
++                close(fd);
++        }
++        closedir(d);
++        if (best >= 0)
++        {
++            g_fd = best;
++            g_effect = -1;
++            g_name = bestName;
++            std::fprintf(stderr, "[rumble] using \"%s\"\n", g_name.c_str());
++            static bool registered = false;
++            if (!registered)
++                registered = std::atexit(stopAtExit) == 0;
++        }
++    }
++
++    bool hasDevice() { return g_fd >= 0; }
++
++    void apply(uint8_t small, uint8_t large)
++    {
++        if (g_fd < 0)
++            return;
++        ff_effect fx{};
++        fx.type = FF_RUMBLE;
++        fx.id = static_cast<int16_t>(g_effect);
++        fx.u.rumble.strong_magnitude = static_cast<uint16_t>(large * 257u);
++        fx.u.rumble.weak_magnitude = small ? 0xFFFFu : 0u;
++        fx.replay.length = static_cast<uint16_t>((small || large) ? kHoldSeconds * 1000 : 50); // renewed by ps2xRumbleTick
++        if (ioctl(g_fd, EVIOCSFF, &fx) < 0)
++        {
++            std::fprintf(stderr, "[rumble] \"%s\" stopped answering; looking again\n", g_name.c_str());
++            close(g_fd);
++            g_fd = -1;
++            return;
++        }
++        g_effect = fx.id;
++        input_event ev{};
++        ev.type = EV_FF;
++        ev.code = static_cast<uint16_t>(g_effect);
++        // Always "play": a stop is a short silent effect. The kernel only sends the pad a "motors off" packet when
++        // an effect starts or ends, so a plain stop for an effect it thinks is already stopped would send nothing.
++        ev.value = 1;
++        if (write(g_fd, &ev, sizeof(ev)) < 0)
++        {
++            close(g_fd);
++            g_fd = -1;
++        }
++    }
++#elif defined(_WIN32)
++    struct XInputVibration
++    {
++        WORD left, right;
++    };
++    using XInputSetStateFn = DWORD(WINAPI *)(DWORD, XInputVibration *);
++    using XInputGetStateFn = DWORD(WINAPI *)(DWORD, void *);
++    XInputSetStateFn g_set = nullptr;
++    XInputGetStateFn g_get = nullptr;
++    int g_user = -1;
++    double g_nextScan = 0.0;
++
++    void openDevice(const char *, double now)
++    {
++        if (!g_set)
++        {
++            static bool tried = false;
++            if (tried)
++                return;
++            tried = true;
++            HMODULE m = LoadLibraryA("xinput1_4.dll");
++            if (!m)
++                m = LoadLibraryA("xinput9_1_0.dll");
++            if (!m)
++                return;
++            g_set = reinterpret_cast<XInputSetStateFn>(GetProcAddress(m, "XInputSetState"));
++            g_get = reinterpret_cast<XInputGetStateFn>(GetProcAddress(m, "XInputGetState"));
++        }
++        if (g_user >= 0 || !g_get || now < g_nextScan)
++            return;
++        g_nextScan = now + 5.0;
++        unsigned char state[16];
++        for (DWORD i = 0; i < 4; ++i)
++            if (g_get(i, state) == 0)
++            {
++                g_user = static_cast<int>(i);
++                std::fprintf(stderr, "[rumble] using XInput controller %d\n", g_user);
++                static bool registered = false;
++                if (!registered)
++                    registered = std::atexit(stopAtExit) == 0;
++                return;
++            }
++    }
++
++    bool hasDevice() { return g_user >= 0; }
++
++    void apply(uint8_t small, uint8_t large)
++    {
++        if (g_user < 0 || !g_set)
++            return;
++        XInputVibration v{static_cast<WORD>(large * 257u), static_cast<WORD>(small ? 0xFFFFu : 0u)};
++        if (g_set(static_cast<DWORD>(g_user), &v) != 0)
++            g_user = -1; // unplugged
++    }
++#else
++    void openDevice(const char *, double) {}
++    bool hasDevice() { return false; }
++    void apply(uint8_t, uint8_t) {}
++#endif
++
++    void stopAtExit()
++    {
++        std::lock_guard<std::mutex> lock(g_lock);
++        g_small = g_large = 0;
++        apply(0, 0);
++    }
++}
++
++// Motor values for the first pad. `controllerName`: the name GLFW gives the controller in use (may be null).
++// `now`: seconds, for rate-limiting device searches.
++void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now)
++{
++    if (!enabled())
++        small = large = 0;
++    std::lock_guard<std::mutex> lock(g_lock);
++    if (small || large)
++        openDevice(controllerName, now);
++    if (small == g_small && large == g_large)
++        return;
++    g_small = small;
++    g_large = large;
++    if (traceOn())
++        std::fprintf(stderr, "[rumble] %.2f small=%u large=%u device=%s\n", now, small, large, hasDevice() ? "yes" : "none");
++    apply(small, large);
++    g_lastPlay = now;
++    if (!small && !large)
++        g_stopUntil = now + 0.6;
++}
++
++// Called every frame the game reads the first pad: renews a running motor command before it runs out.
++// PS2X_RUMBLE_TEST=1: from the first pad read, buzz three times (1 s full strength, 1 s off) to check a controller.
++void ps2xRumbleTick(double now)
++{
++    static const bool test = [] { const char *v = std::getenv("PS2X_RUMBLE_TEST"); return v && v[0] == '1'; }();
++    if (test)
++    {
++        static double start = -1.0;
++        if (start < 0.0)
++        {
++            start = now;
++            std::fprintf(stderr, "[rumble] test: three 1-second buzzes\n");
++        }
++        const double t = now - start;
++        if (t < 6.5)
++        {
++            const bool on = t < 6.0 && static_cast<int>(t) % 2 == 0;
++            ps2xRumbleSet(0, on ? 255 : 0, nullptr, now);
++        }
++    }
++    std::lock_guard<std::mutex> lock(g_lock);
++    const bool running = g_small || g_large;
++    if ((running || now < g_stopUntil) && now - g_lastPlay >= 0.1)
++    {
++        apply(g_small, g_large); // renews a running command, or repeats "stop"
++        g_lastPlay = now;
++    }
++}
++
++void ps2xRumbleEnable(bool on)
++{
++    g_enabled.store(on ? 1 : 0, std::memory_order_relaxed);
++    if (!on)
++    {
++        std::lock_guard<std::mutex> lock(g_lock);
++        if (g_small || g_large)
++        {
++            g_small = g_large = 0;
++            apply(0, 0);
++        }
++    }
++}
++
++bool ps2xRumbleEnabled() { return enabled(); }
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..01e380d 100644
+index e60e0ba..11bb16b 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -30,6 +30,195 @@
@@ -4278,7 +5096,7 @@ index e60e0ba..01e380d 100644
      setIoPaths(paths);
  }
  
-@@ -1431,6 +1747,175 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+@@ -1431,6 +1747,177 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
      }
  }
  
@@ -4378,8 +5196,10 @@ index e60e0ba..01e380d 100644
 +        *bad = 1;
 +    }
 +}
-+#else
++#elif !defined(_WIN32) // Windows: ps2_wincrash.cpp
 +void ps2xCrashTestPoll(double) {}
++#else
++void ps2xCrashTestPoll(double now); // ps2_wincrash.cpp
 +#endif
 +uint32_t g_ps2xLastCallTarget = 0, g_ps2xLastCallSource = 0;
 +uint32_t g_ps2xCallRing[256][4];
@@ -4454,7 +5274,7 @@ index e60e0ba..01e380d 100644
  bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                                       R5900Context *ctx,
                                       uint32_t targetPc,
-@@ -1450,6 +1935,63 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1450,6 +1937,63 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          return false;
      }
  
@@ -4518,7 +5338,7 @@ index e60e0ba..01e380d 100644
      if (!isCall)
      {
          if (!hasFunction(targetPc))
-@@ -1485,6 +2027,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,6 +2029,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -4526,7 +5346,7 @@ index e60e0ba..01e380d 100644
      targetFn(rdram, ctx, this);
  
      if (isStopRequested() || ctx->pc == 0u)
-@@ -1494,7 +2037,20 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1494,7 +2039,20 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      if (ctx->pc == entryPc)
      {
@@ -4548,7 +5368,7 @@ index e60e0ba..01e380d 100644
      }
  
      return ctx->pc == fallthroughPc;
-@@ -2116,7 +2672,29 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+@@ -2116,7 +2674,29 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
                    << std::dec << "; callbacks may corrupt it" << std::endl;
          return;
      }
@@ -4579,7 +5399,7 @@ index e60e0ba..01e380d 100644
  }
  
  uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
-@@ -2315,6 +2893,23 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2315,6 +2895,23 @@ void PS2Runtime::postEeEvent(EeEvent event)
      m_eeScheduler->postEvent(event);
  }
  
@@ -4603,7 +5423,7 @@ index e60e0ba..01e380d 100644
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
      return m_eeScheduler->checkpointDue(cycles);
-@@ -2543,29 +3138,449 @@ void PS2Runtime::run()
+@@ -2543,29 +3140,449 @@ void PS2Runtime::run()
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
  
@@ -5061,7 +5881,7 @@ index e60e0ba..01e380d 100644
          {
              RUNTIME_LOG("[run] window close requested, breaking out of loop");
              requestStop();
-@@ -2584,8 +3599,522 @@ void PS2Runtime::run()
+@@ -2584,8 +3601,693 @@ void PS2Runtime::run()
          m_debugUiShutdownCallback(*this, m_debugUiUserData);
          m_debugUiInitialized = false;
      }
@@ -5116,15 +5936,21 @@ index e60e0ba..01e380d 100644
 +// after a restart, which the panel can do itself (it starts the same program again with the new settings).
 +// While the panel is open the game is paused (pause_patch.py: the EE scheduler stops between guest slices and
 +// the audio output is silent) and it receives no pad or keyboard input.
++// The Controls page edits the button mapping (controls.cfg, tools/input/ps2x_controls.h); changes work at once.
 +#include <cmath>
 +#include <map>
 +#include <string>
 +#include <vector>
++#include "ps2x_controls.h"
 +extern std::atomic<int> g_ps2xSpu2Gauss;              // iop_spu2.cpp (-1: not read yet)
 +extern std::atomic<bool> g_ps2xPaused;                // EeScheduler.cpp (pause_patch.py)
 +void ps2xGpuSetTexSharp(uint32_t mode, uint32_t cap); // gs_gpu_renderer.cpp
 +void ps2xToggleFullscreen();                          // realfullscreen_patch.py
 +bool ps2xReadGlfwGamepad(uint16_t &pressedMask, float &lx, float &ly, float &rx, float &ry); // Pad.cpp
++bool ps2xReadGlfwGamepadRaw(unsigned char buttons[15], float axes[6]);                        // Pad.cpp (controls_patch.py)
++void ps2xRumbleEnable(bool on);                                                              // ps2_rumble.cpp (rumble_patch.py)
++bool ps2xRumbleEnabled();
++void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now);
 +
 +namespace
 +{
@@ -5151,12 +5977,12 @@ index e60e0ba..01e380d 100644
 +        case 6: return "3072 x 2688";
 +        case 8: return "4K  (3840 x 2160)";
 +        case 10: return "4K + smoother edges";
-+        case 12: return "4K + smoothest  (may slow down)";
++        case 12: return "4K + smoothest";
 +        default: return "?";
 +        }
 +    }
 +
-+    enum Ps2xMenuItem { MiResume, MiDisplay, MiSharpen, MiSfx, MiResolution, MiAspect, MiHdTex, MiHdMovies, MiSmooth, MiPrompts, MiRestart, MiQuit, MiCount };
++    enum Ps2xMenuItem { MiResume, MiDisplay, MiSharpen, MiSfx, MiResolution, MiAspect, MiHdTex, MiHdMovies, MiSmooth, MiPrompts, MiControls, MiRumble, MiRestart, MiQuit, MiCount };
 +
 +    struct Ps2xMenuValues
 +    {
@@ -5183,7 +6009,29 @@ index e60e0ba..01e380d 100644
 +        double testAt = -1.0, testNext = 0.0;
 +        std::string testKeys;
 +        size_t testPos = 0;
++        // Controls page: one row per PS2 button, then "reset to defaults" and "back".
++        bool controls = false;
++        int ctlSelected = 0;
++        bool waiting = false;   // waiting for the key or controller button to map
++        double waitStart = 0.0;
++        unsigned char lastRaw[17] = {};
++        ps2x_controls::Map map;
 +    };
++    constexpr int kPs2xCtlReset = ps2x_controls::ButtonCount, kPs2xCtlBack = ps2x_controls::ButtonCount + 1,
++                  kPs2xCtlRows = ps2x_controls::ButtonCount + 2;
++
++    // Raw controller state as 17 inputs (15 buttons, then the triggers), for mapping.
++    bool ps2xMenuReadRaw(unsigned char out[17])
++    {
++        unsigned char b[15] = {};
++        float a[6] = {0.f, 0.f, 0.f, 0.f, -1.f, -1.f};
++        const bool ok = ps2xReadGlfwGamepadRaw(b, a);
++        for (int i = 0; i < 15; ++i)
++            out[i] = ok ? b[i] : 0u;
++        out[15] = ok && a[4] > 0.5f ? 1u : 0u;
++        out[16] = ok && a[5] > 0.5f ? 1u : 0u;
++        return ok;
++    }
 +    Ps2xMenuState g_ps2xMenu;
 +    std::atomic<bool> g_ps2xMenuBlock{false};
 +
@@ -5264,6 +6112,7 @@ index e60e0ba..01e380d 100644
 +        set("movie60", m.now.movie60);
 +        set("sfxgauss", m.sfx);
 +        set("prompts", m.now.prompts);
++        set("rumble", ps2xRumbleEnabled() ? 1 : 0);
 +        std::ofstream out("launcher.cfg", std::ios::trunc);
 +        for (const auto &kv : lines)
 +            out << kv.first << '=' << kv.second << '\n';
@@ -5283,6 +6132,7 @@ index e60e0ba..01e380d 100644
 +        if (m.sfx) setenv("PS2X_SPU2_INTERP", "gauss", 1); else unsetenv("PS2X_SPU2_INTERP");
 +        if (m.now.prompts) setenv("PS2X_PROMPTS", kPs2xMenuPromptEnv[m.now.prompts], 1); else unsetenv("PS2X_PROMPTS");
 +        if (ps2xMenuFullscreen()) setenv("PS2X_FULLSCREEN", "1", 1); else unsetenv("PS2X_FULLSCREEN");
++        if (ps2xRumbleEnabled()) unsetenv("PS2X_RUMBLE"); else setenv("PS2X_RUMBLE", "0", 1);
 +        unsetenv("PS2X_MENU_TEST");
 +        unsetenv("PS2X_TEX_DUMP"); // capture is for one run only
 +        std::vector<std::string> args;
@@ -5408,14 +6258,83 @@ index e60e0ba..01e380d 100644
 +        }
 +    }
 +
++    if (toggle && m.open && m.controls && m.waiting)
++        toggle = false; // F1 is reserved; L3+R3 while waiting is being mapped
 +    if (toggle)
 +    {
 +        m.open = !m.open;
 +        m.confirm = false;
++        m.controls = false;
++        m.waiting = false;
++        if (m.open)
++            ps2xRumbleSet(0, 0, nullptr, t); // the game is paused and will not stop the motors itself
 +        if (m.open)
 +            m.selected = 0;
 +        else
 +            m.blockUntil = t + 0.35; // the press that closed the panel must not reach the game
++    }
++    else if (m.open && m.controls)
++    {
++        unsigned char raw[17];
++        ps2xMenuReadRaw(raw);
++        if (m.waiting)
++        {
++            // The next key or controller button pressed becomes the mapping; nothing for 5 s cancels.
++            int key = 0, padIn = -1;
++            while (const int k = GetKeyPressed())
++                if (key == 0 && !ps2x_controls::keyReserved(k))
++                    key = k;
++            for (int i = 0; i < 17; ++i)
++                if (raw[i] && !m.lastRaw[i] && padIn < 0)
++                    padIn = i;
++            if (t - m.waitStart < 0.15)
++                key = 0, padIn = -1; // the press that started waiting
++            if (testKey == 'k')
++                key = 75; // tests: map K
++            if (key)
++                ps2x_controls::bindKey(m.map, m.ctlSelected, key);
++            if (padIn >= 0)
++                ps2x_controls::bindPad(m.map, m.ctlSelected, padIn);
++            if (key || padIn >= 0 || t - m.waitStart > 5.0)
++            {
++                m.waiting = false;
++                ps2x_controls::save(m.map);
++                ps2x_controls::set(m.map);
++            }
++        }
++        else
++        {
++            int move = 0;
++            bool accept = false, back = false, clear = false;
++            if (IsKeyPressed(KEY_DOWN) || (pressed & 0x0040u) || testKey == 'd') move = 1;
++            if (IsKeyPressed(KEY_UP) || (pressed & 0x0010u) || testKey == 'u') move = -1;
++            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) || (pressed & 0x4000u) || testKey == 'a') accept = true;
++            if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressed(KEY_ESCAPE) || (pressed & 0x2000u) || testKey == 'b') back = true;
++            if (IsKeyPressed(KEY_DELETE) || (pressed & 0x1000u) || testKey == 'x') clear = true; // Delete / Y (Triangle)
++            if (move != 0)
++                m.ctlSelected = (m.ctlSelected + move + kPs2xCtlRows) % kPs2xCtlRows;
++            if (accept && m.ctlSelected < ps2x_controls::ButtonCount)
++            {
++                m.waiting = true;
++                m.waitStart = t;
++                while (GetKeyPressed()) {}
++            }
++            else if (accept && m.ctlSelected == kPs2xCtlReset)
++            {
++                m.map = ps2x_controls::defaults();
++                ps2x_controls::save(m.map);
++                ps2x_controls::set(m.map);
++            }
++            else if (clear && m.ctlSelected < ps2x_controls::ButtonCount)
++            {
++                m.map.b[m.ctlSelected] = ps2x_controls::Binding{};
++                ps2x_controls::save(m.map);
++                ps2x_controls::set(m.map);
++            }
++            if (back || (accept && m.ctlSelected == kPs2xCtlBack))
++                m.controls = false;
++        }
++        std::memcpy(m.lastRaw, raw, sizeof(raw));
 +    }
 +    else if (m.open)
 +    {
@@ -5433,7 +6352,16 @@ index e60e0ba..01e380d 100644
 +            m.selected = (m.selected + move + MiCount) % MiCount;
 +            m.confirm = false;
 +        }
-+        const bool action = m.selected == MiResume || m.selected == MiRestart || m.selected == MiQuit;
++        const bool action = m.selected == MiResume || m.selected == MiRestart || m.selected == MiQuit || m.selected == MiControls;
++        if (accept && m.selected == MiControls)
++        {
++            m.controls = true;
++            m.ctlSelected = 0;
++            m.waiting = false;
++            m.map = ps2x_controls::current();
++            ps2xMenuReadRaw(m.lastRaw);
++            accept = false;
++        }
 +        if (action)
 +            change = 0;
 +        else if (accept && change == 0)
@@ -5473,6 +6401,7 @@ index e60e0ba..01e380d 100644
 +            case MiHdMovies: m.now.moviehd ^= 1; break;
 +            case MiSmooth: m.now.movie60 ^= 1; break;
 +            case MiPrompts: if (m.gpu) m.now.prompts = (m.now.prompts + change + 3) % 3; break;
++            case MiRumble: ps2xRumbleEnable(!ps2xRumbleEnabled()); break;
 +            default: break;
 +            }
 +            ps2xMenuSave();
@@ -5502,6 +6431,61 @@ index e60e0ba..01e380d 100644
 +    g_ps2xPaused.store(m.open, std::memory_order_relaxed);
 +}
 +
++namespace
++{
++    void ps2xMenuDrawControls(float sw, float sh, float u, double t)
++    {
++        Ps2xMenuState &m = g_ps2xMenu;
++        const float rowW = 1180.0f * u, rowH = 44.0f * u, rowX = (sw - rowW) * 0.5f;
++        const float blockH = kPs2xCtlRows * rowH + 190.0f * u;
++        const float top = (sh - blockH) * 0.5f;
++        const char *title = "CONTROLS";
++        ps2xMenuText(title, (sw - ps2xMenuTextWidth(title, 56.0f * u)) * 0.5f, top, 56.0f * u, Color{240, 200, 60, 255});
++        const float rowY0 = top + 112.0f * u;
++        const float colKeys = rowX + rowW * 0.30f, colPad = rowX + rowW * 0.68f;
++        ps2xMenuText("PS2 BUTTON", rowX + 30.0f * u, rowY0 - 36.0f * u, 22.0f * u, Color{240, 200, 60, 230});
++        ps2xMenuText("KEYBOARD", colKeys, rowY0 - 36.0f * u, 22.0f * u, Color{240, 200, 60, 230});
++        ps2xMenuText("CONTROLLER", colPad, rowY0 - 36.0f * u, 22.0f * u, Color{240, 200, 60, 230});
++        for (int i = 0; i < kPs2xCtlRows; ++i)
++        {
++            const float y = rowY0 + i * rowH;
++            const bool on = i == m.ctlSelected;
++            const float pulse = on ? 0.5f + 0.5f * static_cast<float>(std::sin(t * 6.0)) : 0.0f;
++            if (on)
++                ps2xMenuSlab(rowX - 14.0f * u, y - 2.0f * u, rowW + 28.0f * u, rowH - 2.0f * u, 12.0f * u,
++                             Color{static_cast<unsigned char>(200 + 40 * pulse), 24, 30, 255}, Color{120, 8, 12, 255});
++            else
++                ps2xMenuSlab(rowX, y, rowW, rowH - 8.0f * u, 10.0f * u, Color{30, 30, 34, 215}, Color{12, 12, 14, 230});
++            const Color fg = on ? Color{255, 255, 255, 255} : Color{215, 215, 220, 255};
++            const float ts = 24.0f * u;
++            if (i < ps2x_controls::ButtonCount)
++            {
++                const ps2x_controls::Binding &b = m.map.b[i];
++                ps2xMenuText(ps2x_controls::kButtonLabel[i], rowX + 30.0f * u, y + 7.0f * u, ts, fg);
++                if (on && m.waiting)
++                {
++                    char wait[96];
++                    std::snprintf(wait, sizeof(wait), "Press a key or controller button...  (%d)", 5 - static_cast<int>(t - m.waitStart));
++                    ps2xMenuText(wait, colKeys, y + 7.0f * u, ts, Color{255, 230, 120, 255});
++                }
++                else
++                {
++                    const Color vc = on ? Color{255, 230, 120, 255} : Color{200, 200, 205, 255};
++                    ps2xMenuText(ps2x_controls::keysText(b).c_str(), colKeys, y + 7.0f * u, ts, vc);
++                    ps2xMenuText(ps2x_controls::padText(b), colPad, y + 7.0f * u, ts, vc);
++                }
++            }
++            else
++                ps2xMenuText(i == kPs2xCtlReset ? "RESET TO DEFAULTS" : "<  BACK", rowX + 30.0f * u, y + 7.0f * u, ts, fg);
++        }
++        const float fy = rowY0 + kPs2xCtlRows * rowH + 14.0f * u;
++        const char *help1 = "Cross / Enter: change (then press the new key or button)     Triangle / Delete: clear     Circle / Backspace: back";
++        const char *help2 = "Changes work at once and are saved to controls.cfg. This panel itself always uses the D-pad, A and B.";
++        ps2xMenuText(help1, (sw - ps2xMenuTextWidth(help1, 21.0f * u)) * 0.5f, fy, 21.0f * u, Color{215, 215, 220, 235});
++        ps2xMenuText(help2, (sw - ps2xMenuTextWidth(help2, 20.0f * u)) * 0.5f, fy + 32.0f * u, 20.0f * u, Color{230, 220, 190, 220});
++    }
++}
++
 +// Main thread, inside BeginDrawing / EndDrawing, after the game picture.
 +void ps2xMenuDraw()
 +{
@@ -5516,6 +6500,11 @@ index e60e0ba..01e380d 100644
 +    const bool pending = m.now != m.started;
 +
 +    DrawRectangle(0, 0, static_cast<int>(sw), static_cast<int>(sh), Color{0, 0, 0, 185});
++    if (m.controls)
++    {
++        ps2xMenuDrawControls(sw, sh, u, t);
++        return;
++    }
 +    const float rowW = 980.0f * u, rowH = 62.0f * u, rowX = (sw - rowW) * 0.5f;
 +    const float blockH = MiCount * rowH + 190.0f * u;
 +    const float top = (sh - blockH) * 0.5f;
@@ -5552,6 +6541,8 @@ index e60e0ba..01e380d 100644
 +        case MiHdTex: label = "HI-RES IMAGES"; star = m.now.texhd != m.started.texhd; std::snprintf(value, sizeof(value), "%s", !m.gpu ? "GPU only" : (m.now.texhd ? "On" : "Off")); break;
 +        case MiHdMovies: label = "HI-RES MOVIES"; star = m.now.moviehd != m.started.moviehd; std::snprintf(value, sizeof(value), "%s", m.now.moviehd ? "On" : "Off (original)"); break;
 +        case MiSmooth: label = "60 FPS MOVIES"; star = m.now.movie60 != m.started.movie60; std::snprintf(value, sizeof(value), "%s", m.now.movie60 ? "On" : "Off (30 fps)"); break;
++        case MiControls: label = "CONTROLS  >"; break;
++        case MiRumble: label = "VIBRATION"; std::snprintf(value, sizeof(value), "%s", ps2xRumbleEnabled() ? "On" : "Off"); break;
 +        case MiPrompts: label = "BUTTON PROMPTS"; star = m.now.prompts != m.started.prompts; std::snprintf(value, sizeof(value), "%s", m.gpu ? kPs2xMenuPromptNames[m.now.prompts] : "GPU only"); break;
 +        case MiRestart:
 +            label = on && m.confirm ? "PRESS AGAIN TO RESTART  (unsaved progress is lost)" : (pending ? "RESTART GAME TO APPLY  *" : "RESTART GAME");
@@ -5651,6 +6642,183 @@ index f872edd..e1b4a59 100644
                  }
              }
  
+diff --git a/ps2xRuntime/src/lib/ps2_wincrash.cpp b/ps2xRuntime/src/lib/ps2_wincrash.cpp
+new file mode 100644
+index 0000000..4202311
+--- /dev/null
++++ b/ps2xRuntime/src/lib/ps2_wincrash.cpp
+@@ -0,0 +1,171 @@
++// Crash report for the Windows build (tools/windows/ps2x_wincrash.cpp, added by tools/scripts/wincrash_patch.py).
++//
++// The Linux build writes crash.log from a signal handler (crashlog_patch.py). Here an unhandled-exception
++// filter does the same: it appends to crash.log the time, the exception and its address, the thread's name,
++// the last guest function called and from where, and the native call stack as offsets into the module each
++// frame is in (resolve them with addr2line -e ps2EntryRunner.exe against the image base it prints). It also
++// writes crash.dmp, a small minidump, when dbghelp.dll is there (it is part of Windows). Then Windows' own
++// handling runs, so the exit code is unchanged.
++// PS2X_CRASH_TEST=<seconds> raises a deliberate fault after that many seconds, to check the report.
++#if defined(_WIN32)
++#define WIN32_LEAN_AND_MEAN
++#define NOMINMAX
++#include <windows.h>
++#include <csignal>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <ctime>
++
++extern uint32_t g_ps2xLastCallTarget, g_ps2xLastCallSource; // ps2_runtime.cpp (crashlog_patch.py)
++
++namespace
++{
++    const char *exceptionName(DWORD code)
++    {
++        switch (code)
++        {
++        case EXCEPTION_ACCESS_VIOLATION: return "bad memory access";
++        case EXCEPTION_ILLEGAL_INSTRUCTION: return "illegal instruction";
++        case EXCEPTION_INT_DIVIDE_BY_ZERO: return "integer divide by zero";
++        case EXCEPTION_STACK_OVERFLOW: return "stack overflow";
++        case EXCEPTION_ARRAY_BOUNDS_EXCEEDED: return "array bounds";
++        case EXCEPTION_IN_PAGE_ERROR: return "page error";
++        case 0xC0000409u: return "stack buffer overrun / fail-fast (abort)";
++        default: return "other";
++        }
++    }
++
++    void moduleOf(DWORD64 addr, char *name, size_t size, DWORD64 &base)
++    {
++        HMODULE mod = nullptr;
++        base = 0;
++        name[0] = 0;
++        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
++                               reinterpret_cast<LPCSTR>(addr), &mod) && mod)
++        {
++            base = reinterpret_cast<DWORD64>(mod);
++            char path[MAX_PATH] = "";
++            GetModuleFileNameA(mod, path, MAX_PATH);
++            const char *slash = path;
++            for (const char *p = path; *p; ++p)
++                if (*p == '\\' || *p == '/')
++                    slash = p + 1;
++            std::snprintf(name, size, "%s", slash);
++        }
++        else
++            std::snprintf(name, size, "?");
++    }
++
++    void writeMinidump(EXCEPTION_POINTERS *info)
++    {
++        HMODULE dbghelp = LoadLibraryA("dbghelp.dll");
++        if (!dbghelp)
++            return;
++        using WriteFn = BOOL(WINAPI *)(HANDLE, DWORD, HANDLE, int, void *, void *, void *);
++        auto write = reinterpret_cast<WriteFn>(GetProcAddress(dbghelp, "MiniDumpWriteDump"));
++        if (!write)
++            return;
++        HANDLE file = CreateFileA("crash.dmp", GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++        if (file == INVALID_HANDLE_VALUE)
++            return;
++        struct
++        {
++            DWORD threadId;
++            EXCEPTION_POINTERS *exception;
++            BOOL clientPointers;
++        } exInfo{GetCurrentThreadId(), info, FALSE};
++        write(GetCurrentProcess(), GetCurrentProcessId(), file, 0 /* MiniDumpNormal */, &exInfo, nullptr, nullptr);
++        CloseHandle(file);
++    }
++
++    LONG WINAPI crashFilter(EXCEPTION_POINTERS *info)
++    {
++        static volatile LONG s_inside = 0;
++        if (InterlockedExchange(&s_inside, 1) != 0)
++            return EXCEPTION_CONTINUE_SEARCH; // a second fault while reporting the first
++        FILE *f = std::fopen("crash.log", "a");
++        if (f)
++        {
++            const DWORD code = info->ExceptionRecord->ExceptionCode;
++            const DWORD64 addr = reinterpret_cast<DWORD64>(info->ExceptionRecord->ExceptionAddress);
++            std::fprintf(f, "\n==== crash: exception 0x%08lx (%s) at 0x%016llx", static_cast<unsigned long>(code),
++                         exceptionName(code), static_cast<unsigned long long>(addr));
++            if (code == EXCEPTION_ACCESS_VIOLATION && info->ExceptionRecord->NumberParameters >= 2)
++                std::fprintf(f, ", %s address 0x%016llx", info->ExceptionRecord->ExceptionInformation[0] ? "writing" : "reading",
++                             static_cast<unsigned long long>(info->ExceptionRecord->ExceptionInformation[1]));
++            char threadName[128] = "?";
++            using GetDescFn = HRESULT(WINAPI *)(HANDLE, PWSTR *);
++            if (auto getDesc = reinterpret_cast<GetDescFn>(GetProcAddress(GetModuleHandleA("kernel32.dll"), "GetThreadDescription")))
++            {
++                PWSTR wide = nullptr;
++                if (SUCCEEDED(getDesc(GetCurrentThread(), &wide)) && wide)
++                {
++                    WideCharToMultiByte(CP_UTF8, 0, wide, -1, threadName, sizeof(threadName), nullptr, nullptr);
++                    LocalFree(wide);
++                }
++            }
++            std::fprintf(f, "\nunix time %lld  thread \"%s\"\nlast guest call: target 0x%x from 0x%x\n",
++                         static_cast<long long>(std::time(nullptr)), threadName, g_ps2xLastCallTarget, g_ps2xLastCallSource);
++#if defined(_M_X64) || defined(__x86_64__)
++            std::fprintf(f, "native call stack (module + offset; image base of each module in brackets):\n");
++            CONTEXT ctx = *info->ContextRecord;
++            for (int frame = 0; frame < 48 && ctx.Rip; ++frame)
++            {
++                char mod[96];
++                DWORD64 base = 0;
++                moduleOf(ctx.Rip, mod, sizeof(mod), base);
++                std::fprintf(f, "  #%02d %s+0x%llx [0x%llx]\n", frame, mod, static_cast<unsigned long long>(ctx.Rip - base),
++                             static_cast<unsigned long long>(base));
++                DWORD64 imageBase = 0;
++                PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &imageBase, nullptr);
++                if (!fn)
++                {
++                    // a leaf function: the return address is on top of the stack
++                    ctx.Rip = *reinterpret_cast<DWORD64 *>(ctx.Rsp);
++                    ctx.Rsp += 8;
++                    continue;
++                }
++                void *handlerData = nullptr;
++                DWORD64 establisher = 0;
++                RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, ctx.Rip, fn, &ctx, &handlerData, &establisher, nullptr);
++            }
++#endif
++            writeMinidump(info);
++            std::fprintf(f, "%s==== end\n", GetFileAttributesA("crash.dmp") != INVALID_FILE_ATTRIBUTES ? "minidump: crash.dmp\n" : "");
++            std::fclose(f);
++        }
++        return EXCEPTION_CONTINUE_SEARCH;
++    }
++
++    // abort() (a failed assertion, std::terminate) is not an exception: report it from the signal.
++    void abortHandler(int)
++    {
++        if (FILE *f = std::fopen("crash.log", "a"))
++        {
++            std::fprintf(f, "\n==== crash: abort\nunix time %lld\nlast guest call: target 0x%x from 0x%x\n==== end\n",
++                         static_cast<long long>(std::time(nullptr)), g_ps2xLastCallTarget, g_ps2xLastCallSource);
++            std::fclose(f);
++        }
++        std::signal(SIGABRT, SIG_DFL);
++        std::raise(SIGABRT);
++    }
++
++    const bool s_installed = []()
++    {
++        SetUnhandledExceptionFilter(crashFilter);
++        std::signal(SIGABRT, abortHandler);
++        return true;
++    }();
++}
++
++void ps2xCrashTestPoll(double now)
++{
++    static const double s_at = []() { const char *v = std::getenv("PS2X_CRASH_TEST"); return v ? std::atof(v) : 0.0; }();
++    if (s_at > 0.0 && now >= s_at)
++    {
++        volatile int *bad = nullptr;
++        *bad = 1;
++    }
++}
++#endif
 diff --git a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp b/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp
 index f19e281..33bbac5 100644
 --- a/ps2xRuntime/src/lib/vu/ps2_vu1_core.cpp

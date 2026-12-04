@@ -15,7 +15,7 @@ NAME="DefJamVendetta-Windows"
 ZIP="$ROOT/release/defjam-vendetta-windows-x86_64.zip"
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
-[[ -f "$SRC/ps2EntryRunner.exe" && -f "$SRC/DefJamLauncher.exe" ]] || die "build the Windows version first (tools/windows/build_windows.sh)"
+[[ -f "$SRC/ps2EntryRunner.exe" && -f "$SRC/DefJamLauncher.exe" && -f "$SRC/chd2iso_native.exe" ]] || die "build the Windows version first (tools/windows/build_windows.sh)"
 command -v python3 >/dev/null || die "python3 is needed"
 
 say "Collecting the files"
@@ -58,7 +58,7 @@ def imports(path):
             o += size
     return names
 
-need, todo = set(), ['ps2EntryRunner.exe', 'DefJamLauncher.exe']
+need, todo = set(), ['ps2EntryRunner.exe', 'DefJamLauncher.exe', 'chd2iso_native.exe']
 while todo:
     f = todo.pop()
     for n in imports(os.path.join(src, f)):
@@ -66,7 +66,7 @@ while todo:
         if k in have and k not in need:   # anything not shipped beside the game is part of Windows itself
             need.add(k)
             todo.append(have[k])
-for f in ['DefJamLauncher.exe', 'ps2EntryRunner.exe'] + sorted(have[k] for k in need):
+for f in ['DefJamLauncher.exe', 'ps2EntryRunner.exe', 'chd2iso_native.exe'] + sorted(have[k] for k in need):
     shutil.copy2(os.path.join(src, f), os.path.join(out, f))
     print(f'  {f:32s} {os.path.getsize(os.path.join(out, f)) / 1e6:7.1f} MB')
 print(f'{len(need)} of {len(have)} DLLs are needed')
@@ -75,6 +75,7 @@ PY
 for f in README.md GUIDE.md TESTING.md CHANGELOG.md LICENSE; do cp "$ROOT/$f" "$STAGE/"; done
 cp "$ROOT/tools/windows/README-WINDOWS.txt" "$STAGE/README-WINDOWS.txt"
 cp "$ROOT/tools/windows/THIRD-PARTY.txt" "$STAGE/licenses/THIRD-PARTY.txt"
+cp "$SRC/libchdr-LICENSE.txt" "$STAGE/licenses/libchdr-LICENSE.txt"
 FF="$W/build/ThirdParty/ffmpeg-prefix/src/ffmpeg_external"
 for f in "$FF"/LICENSE* "$FF"/COPYING* "$FF"/README*; do
   [[ -f "$f" ]] && cp "$f" "$STAGE/licenses/ffmpeg-$(basename "$f")"

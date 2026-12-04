@@ -13,8 +13,9 @@ WHAT YOU NEED
 - Windows 10 or 11, 64-bit
 - A graphics card with OpenGL 4.5 (any NVIDIA or AMD card from the last
   ten years, or recent Intel graphics)
-- Your disc dumped as an .iso file (the USA disc, exactly 2,216,034,304 bytes).
-  .chd files do not work on Windows yet.
+- Your disc dumped as an .iso or .chd file (the USA disc; the .iso is exactly
+  2,216,034,304 bytes). A .chd is turned into an .iso in the game folder
+  first, which takes a few minutes and 2.2 GB of space.
 - About 3 GB of free space, plus 2.2 GB more if the .iso is on another drive
 
 
@@ -44,9 +45,10 @@ More in GUIDE.md (written for the Linux version; almost all of it applies).
 
 WHAT TO LOOK FOR
 ----------------
-The main open question: does a fight hold full speed?
-Under Proton the fights ran at about 50 frames per second instead of 60, with
-crackling sound. We do not know yet whether that happens on real Windows.
+The main open question: is the sound clean during a fight?
+Under Proton a fight now holds 60 frames per second, but the sound falls
+behind and probably crackles. We do not know yet whether that happens on
+real Windows.
 Please tell us either way.
 
 Also useful: does the launcher find your .iso, does the disc setup finish,
@@ -68,7 +70,5 @@ Please do not attach or share any game files.
 
 NOT IN THIS BUILD YET
 ---------------------
-- .chd disc files
 - The optional extras (re-made movies, hi-res textures): their tools are
   Linux-only for now
-- Crash reports (crash.log)

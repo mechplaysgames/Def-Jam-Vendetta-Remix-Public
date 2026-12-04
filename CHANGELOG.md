@@ -3,7 +3,25 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-## Unreleased
+## v0.2.2-test, 2026-12-03
+
+- New: button mapping. A Controls page in the launcher and in the settings panel (F1) sets the key and
+  controller button for each PS2 button. Changes made while playing work at once
+- Fixed: the top resolution step ("4K + smoothest") no longer slows down on Da Bridge. Every frame there made the
+  game wait for the graphics card over a palette it never needed back from it
+- New: controller vibration, on by default (VIBRATION in the settings panel, or the launcher's Extras page).
+  The motors stop by themselves if the game stops or closes
+- New: on a Steam Deck the launcher picks handheld settings the first time it starts (sharp 16:9 full screen at
+  3x, Xbox-style button prompts). HANDHELD SETTINGS on the Extras page puts them back at any time
+- Windows: `.chd` discs now work. Crash reports (`crash.log` and `crash.dmp` in the game folder) are added but
+  not yet seen in a real crash. Under Proton a fight now holds 60 frames per second; the sound still falls
+  behind in fights
+- Fixed: some vector maths the game runs on the PS2's VU0 unit (divide, square root, float-to-whole-number)
+  now gives the PS2's results for zero and out-of-range numbers instead of PC ones
+- Known: on the top resolution step ("4K + smoothest") Grimeyville drops well below 60 frames per second at
+  times; the step below holds full speed there
+
+## v0.2.1-test, 2026-12-03
 
 - Fixed: the game could freeze in the middle of a fight, most often on The Warehouse (a fault in how the
   recompiled code resumed a function that calls itself)

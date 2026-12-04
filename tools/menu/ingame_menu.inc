@@ -4,15 +4,21 @@
 // after a restart, which the panel can do itself (it starts the same program again with the new settings).
 // While the panel is open the game is paused (pause_patch.py: the EE scheduler stops between guest slices and
 // the audio output is silent) and it receives no pad or keyboard input.
+// The Controls page edits the button mapping (controls.cfg, tools/input/ps2x_controls.h); changes work at once.
 #include <cmath>
 #include <map>
 #include <string>
 #include <vector>
+#include "ps2x_controls.h"
 extern std::atomic<int> g_ps2xSpu2Gauss;              // iop_spu2.cpp (-1: not read yet)
 extern std::atomic<bool> g_ps2xPaused;                // EeScheduler.cpp (pause_patch.py)
 void ps2xGpuSetTexSharp(uint32_t mode, uint32_t cap); // gs_gpu_renderer.cpp
 void ps2xToggleFullscreen();                          // realfullscreen_patch.py
 bool ps2xReadGlfwGamepad(uint16_t &pressedMask, float &lx, float &ly, float &rx, float &ry); // Pad.cpp
+bool ps2xReadGlfwGamepadRaw(unsigned char buttons[15], float axes[6]);                        // Pad.cpp (controls_patch.py)
+void ps2xRumbleEnable(bool on);                                                              // ps2_rumble.cpp (rumble_patch.py)
+bool ps2xRumbleEnabled();
+void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now);
 
 namespace
 {
@@ -39,12 +45,12 @@ namespace
         case 6: return "3072 x 2688";
         case 8: return "4K  (3840 x 2160)";
         case 10: return "4K + smoother edges";
-        case 12: return "4K + smoothest  (may slow down)";
+        case 12: return "4K + smoothest";
         default: return "?";
         }
     }
 
-    enum Ps2xMenuItem { MiResume, MiDisplay, MiSharpen, MiSfx, MiResolution, MiAspect, MiHdTex, MiHdMovies, MiSmooth, MiPrompts, MiRestart, MiQuit, MiCount };
+    enum Ps2xMenuItem { MiResume, MiDisplay, MiSharpen, MiSfx, MiResolution, MiAspect, MiHdTex, MiHdMovies, MiSmooth, MiPrompts, MiControls, MiRumble, MiRestart, MiQuit, MiCount };
 
     struct Ps2xMenuValues
     {
@@ -71,7 +77,29 @@ namespace
         double testAt = -1.0, testNext = 0.0;
         std::string testKeys;
         size_t testPos = 0;
+        // Controls page: one row per PS2 button, then "reset to defaults" and "back".
+        bool controls = false;
+        int ctlSelected = 0;
+        bool waiting = false;   // waiting for the key or controller button to map
+        double waitStart = 0.0;
+        unsigned char lastRaw[17] = {};
+        ps2x_controls::Map map;
     };
+    constexpr int kPs2xCtlReset = ps2x_controls::ButtonCount, kPs2xCtlBack = ps2x_controls::ButtonCount + 1,
+                  kPs2xCtlRows = ps2x_controls::ButtonCount + 2;
+
+    // Raw controller state as 17 inputs (15 buttons, then the triggers), for mapping.
+    bool ps2xMenuReadRaw(unsigned char out[17])
+    {
+        unsigned char b[15] = {};
+        float a[6] = {0.f, 0.f, 0.f, 0.f, -1.f, -1.f};
+        const bool ok = ps2xReadGlfwGamepadRaw(b, a);
+        for (int i = 0; i < 15; ++i)
+            out[i] = ok ? b[i] : 0u;
+        out[15] = ok && a[4] > 0.5f ? 1u : 0u;
+        out[16] = ok && a[5] > 0.5f ? 1u : 0u;
+        return ok;
+    }
     Ps2xMenuState g_ps2xMenu;
     std::atomic<bool> g_ps2xMenuBlock{false};
 
@@ -152,6 +180,7 @@ namespace
         set("movie60", m.now.movie60);
         set("sfxgauss", m.sfx);
         set("prompts", m.now.prompts);
+        set("rumble", ps2xRumbleEnabled() ? 1 : 0);
         std::ofstream out("launcher.cfg", std::ios::trunc);
         for (const auto &kv : lines)
             out << kv.first << '=' << kv.second << '\n';
@@ -171,6 +200,7 @@ namespace
         if (m.sfx) setenv("PS2X_SPU2_INTERP", "gauss", 1); else unsetenv("PS2X_SPU2_INTERP");
         if (m.now.prompts) setenv("PS2X_PROMPTS", kPs2xMenuPromptEnv[m.now.prompts], 1); else unsetenv("PS2X_PROMPTS");
         if (ps2xMenuFullscreen()) setenv("PS2X_FULLSCREEN", "1", 1); else unsetenv("PS2X_FULLSCREEN");
+        if (ps2xRumbleEnabled()) unsetenv("PS2X_RUMBLE"); else setenv("PS2X_RUMBLE", "0", 1);
         unsetenv("PS2X_MENU_TEST");
         unsetenv("PS2X_TEX_DUMP"); // capture is for one run only
         std::vector<std::string> args;
@@ -296,14 +326,83 @@ void ps2xMenuUpdate()
         }
     }
 
+    if (toggle && m.open && m.controls && m.waiting)
+        toggle = false; // F1 is reserved; L3+R3 while waiting is being mapped
     if (toggle)
     {
         m.open = !m.open;
         m.confirm = false;
+        m.controls = false;
+        m.waiting = false;
+        if (m.open)
+            ps2xRumbleSet(0, 0, nullptr, t); // the game is paused and will not stop the motors itself
         if (m.open)
             m.selected = 0;
         else
             m.blockUntil = t + 0.35; // the press that closed the panel must not reach the game
+    }
+    else if (m.open && m.controls)
+    {
+        unsigned char raw[17];
+        ps2xMenuReadRaw(raw);
+        if (m.waiting)
+        {
+            // The next key or controller button pressed becomes the mapping; nothing for 5 s cancels.
+            int key = 0, padIn = -1;
+            while (const int k = GetKeyPressed())
+                if (key == 0 && !ps2x_controls::keyReserved(k))
+                    key = k;
+            for (int i = 0; i < 17; ++i)
+                if (raw[i] && !m.lastRaw[i] && padIn < 0)
+                    padIn = i;
+            if (t - m.waitStart < 0.15)
+                key = 0, padIn = -1; // the press that started waiting
+            if (testKey == 'k')
+                key = 75; // tests: map K
+            if (key)
+                ps2x_controls::bindKey(m.map, m.ctlSelected, key);
+            if (padIn >= 0)
+                ps2x_controls::bindPad(m.map, m.ctlSelected, padIn);
+            if (key || padIn >= 0 || t - m.waitStart > 5.0)
+            {
+                m.waiting = false;
+                ps2x_controls::save(m.map);
+                ps2x_controls::set(m.map);
+            }
+        }
+        else
+        {
+            int move = 0;
+            bool accept = false, back = false, clear = false;
+            if (IsKeyPressed(KEY_DOWN) || (pressed & 0x0040u) || testKey == 'd') move = 1;
+            if (IsKeyPressed(KEY_UP) || (pressed & 0x0010u) || testKey == 'u') move = -1;
+            if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) || (pressed & 0x4000u) || testKey == 'a') accept = true;
+            if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressed(KEY_ESCAPE) || (pressed & 0x2000u) || testKey == 'b') back = true;
+            if (IsKeyPressed(KEY_DELETE) || (pressed & 0x1000u) || testKey == 'x') clear = true; // Delete / Y (Triangle)
+            if (move != 0)
+                m.ctlSelected = (m.ctlSelected + move + kPs2xCtlRows) % kPs2xCtlRows;
+            if (accept && m.ctlSelected < ps2x_controls::ButtonCount)
+            {
+                m.waiting = true;
+                m.waitStart = t;
+                while (GetKeyPressed()) {}
+            }
+            else if (accept && m.ctlSelected == kPs2xCtlReset)
+            {
+                m.map = ps2x_controls::defaults();
+                ps2x_controls::save(m.map);
+                ps2x_controls::set(m.map);
+            }
+            else if (clear && m.ctlSelected < ps2x_controls::ButtonCount)
+            {
+                m.map.b[m.ctlSelected] = ps2x_controls::Binding{};
+                ps2x_controls::save(m.map);
+                ps2x_controls::set(m.map);
+            }
+            if (back || (accept && m.ctlSelected == kPs2xCtlBack))
+                m.controls = false;
+        }
+        std::memcpy(m.lastRaw, raw, sizeof(raw));
     }
     else if (m.open)
     {
@@ -321,7 +420,16 @@ void ps2xMenuUpdate()
             m.selected = (m.selected + move + MiCount) % MiCount;
             m.confirm = false;
         }
-        const bool action = m.selected == MiResume || m.selected == MiRestart || m.selected == MiQuit;
+        const bool action = m.selected == MiResume || m.selected == MiRestart || m.selected == MiQuit || m.selected == MiControls;
+        if (accept && m.selected == MiControls)
+        {
+            m.controls = true;
+            m.ctlSelected = 0;
+            m.waiting = false;
+            m.map = ps2x_controls::current();
+            ps2xMenuReadRaw(m.lastRaw);
+            accept = false;
+        }
         if (action)
             change = 0;
         else if (accept && change == 0)
@@ -361,6 +469,7 @@ void ps2xMenuUpdate()
             case MiHdMovies: m.now.moviehd ^= 1; break;
             case MiSmooth: m.now.movie60 ^= 1; break;
             case MiPrompts: if (m.gpu) m.now.prompts = (m.now.prompts + change + 3) % 3; break;
+            case MiRumble: ps2xRumbleEnable(!ps2xRumbleEnabled()); break;
             default: break;
             }
             ps2xMenuSave();
@@ -390,6 +499,61 @@ void ps2xMenuUpdate()
     g_ps2xPaused.store(m.open, std::memory_order_relaxed);
 }
 
+namespace
+{
+    void ps2xMenuDrawControls(float sw, float sh, float u, double t)
+    {
+        Ps2xMenuState &m = g_ps2xMenu;
+        const float rowW = 1180.0f * u, rowH = 44.0f * u, rowX = (sw - rowW) * 0.5f;
+        const float blockH = kPs2xCtlRows * rowH + 190.0f * u;
+        const float top = (sh - blockH) * 0.5f;
+        const char *title = "CONTROLS";
+        ps2xMenuText(title, (sw - ps2xMenuTextWidth(title, 56.0f * u)) * 0.5f, top, 56.0f * u, Color{240, 200, 60, 255});
+        const float rowY0 = top + 112.0f * u;
+        const float colKeys = rowX + rowW * 0.30f, colPad = rowX + rowW * 0.68f;
+        ps2xMenuText("PS2 BUTTON", rowX + 30.0f * u, rowY0 - 36.0f * u, 22.0f * u, Color{240, 200, 60, 230});
+        ps2xMenuText("KEYBOARD", colKeys, rowY0 - 36.0f * u, 22.0f * u, Color{240, 200, 60, 230});
+        ps2xMenuText("CONTROLLER", colPad, rowY0 - 36.0f * u, 22.0f * u, Color{240, 200, 60, 230});
+        for (int i = 0; i < kPs2xCtlRows; ++i)
+        {
+            const float y = rowY0 + i * rowH;
+            const bool on = i == m.ctlSelected;
+            const float pulse = on ? 0.5f + 0.5f * static_cast<float>(std::sin(t * 6.0)) : 0.0f;
+            if (on)
+                ps2xMenuSlab(rowX - 14.0f * u, y - 2.0f * u, rowW + 28.0f * u, rowH - 2.0f * u, 12.0f * u,
+                             Color{static_cast<unsigned char>(200 + 40 * pulse), 24, 30, 255}, Color{120, 8, 12, 255});
+            else
+                ps2xMenuSlab(rowX, y, rowW, rowH - 8.0f * u, 10.0f * u, Color{30, 30, 34, 215}, Color{12, 12, 14, 230});
+            const Color fg = on ? Color{255, 255, 255, 255} : Color{215, 215, 220, 255};
+            const float ts = 24.0f * u;
+            if (i < ps2x_controls::ButtonCount)
+            {
+                const ps2x_controls::Binding &b = m.map.b[i];
+                ps2xMenuText(ps2x_controls::kButtonLabel[i], rowX + 30.0f * u, y + 7.0f * u, ts, fg);
+                if (on && m.waiting)
+                {
+                    char wait[96];
+                    std::snprintf(wait, sizeof(wait), "Press a key or controller button...  (%d)", 5 - static_cast<int>(t - m.waitStart));
+                    ps2xMenuText(wait, colKeys, y + 7.0f * u, ts, Color{255, 230, 120, 255});
+                }
+                else
+                {
+                    const Color vc = on ? Color{255, 230, 120, 255} : Color{200, 200, 205, 255};
+                    ps2xMenuText(ps2x_controls::keysText(b).c_str(), colKeys, y + 7.0f * u, ts, vc);
+                    ps2xMenuText(ps2x_controls::padText(b), colPad, y + 7.0f * u, ts, vc);
+                }
+            }
+            else
+                ps2xMenuText(i == kPs2xCtlReset ? "RESET TO DEFAULTS" : "<  BACK", rowX + 30.0f * u, y + 7.0f * u, ts, fg);
+        }
+        const float fy = rowY0 + kPs2xCtlRows * rowH + 14.0f * u;
+        const char *help1 = "Cross / Enter: change (then press the new key or button)     Triangle / Delete: clear     Circle / Backspace: back";
+        const char *help2 = "Changes work at once and are saved to controls.cfg. This panel itself always uses the D-pad, A and B.";
+        ps2xMenuText(help1, (sw - ps2xMenuTextWidth(help1, 21.0f * u)) * 0.5f, fy, 21.0f * u, Color{215, 215, 220, 235});
+        ps2xMenuText(help2, (sw - ps2xMenuTextWidth(help2, 20.0f * u)) * 0.5f, fy + 32.0f * u, 20.0f * u, Color{230, 220, 190, 220});
+    }
+}
+
 // Main thread, inside BeginDrawing / EndDrawing, after the game picture.
 void ps2xMenuDraw()
 {
@@ -404,6 +568,11 @@ void ps2xMenuDraw()
     const bool pending = m.now != m.started;
 
     DrawRectangle(0, 0, static_cast<int>(sw), static_cast<int>(sh), Color{0, 0, 0, 185});
+    if (m.controls)
+    {
+        ps2xMenuDrawControls(sw, sh, u, t);
+        return;
+    }
     const float rowW = 980.0f * u, rowH = 62.0f * u, rowX = (sw - rowW) * 0.5f;
     const float blockH = MiCount * rowH + 190.0f * u;
     const float top = (sh - blockH) * 0.5f;
@@ -440,6 +609,8 @@ void ps2xMenuDraw()
         case MiHdTex: label = "HI-RES IMAGES"; star = m.now.texhd != m.started.texhd; std::snprintf(value, sizeof(value), "%s", !m.gpu ? "GPU only" : (m.now.texhd ? "On" : "Off")); break;
         case MiHdMovies: label = "HI-RES MOVIES"; star = m.now.moviehd != m.started.moviehd; std::snprintf(value, sizeof(value), "%s", m.now.moviehd ? "On" : "Off (original)"); break;
         case MiSmooth: label = "60 FPS MOVIES"; star = m.now.movie60 != m.started.movie60; std::snprintf(value, sizeof(value), "%s", m.now.movie60 ? "On" : "Off (30 fps)"); break;
+        case MiControls: label = "CONTROLS  >"; break;
+        case MiRumble: label = "VIBRATION"; std::snprintf(value, sizeof(value), "%s", ps2xRumbleEnabled() ? "On" : "Off"); break;
         case MiPrompts: label = "BUTTON PROMPTS"; star = m.now.prompts != m.started.prompts; std::snprintf(value, sizeof(value), "%s", m.gpu ? kPs2xMenuPromptNames[m.now.prompts] : "GPU only"); break;
         case MiRestart:
             label = on && m.confirm ? "PRESS AGAIN TO RESTART  (unsaved progress is lost)" : (pending ? "RESTART GAME TO APPLY  *" : "RESTART GAME");

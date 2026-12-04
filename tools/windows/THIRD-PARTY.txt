@@ -17,6 +17,13 @@ Built into the programs
 - The MinGW-w64 runtime and the GCC runtime libraries, linked in under their
   own permissive licenses and the GCC Runtime Library Exception
 
+chd2iso_native.exe (turns a .chd disc image into an .iso) is built with:
+- libchdr (BSD 3-Clause), https://github.com/rtissera/libchdr
+  commit 72db197125ab29f1ef3bec4066884ec0e10851c8; its license is in
+  libchdr-LICENSE.txt in this folder
+  including the LZMA SDK decoder (public domain), miniz (MIT) and the
+  zstd decoder (BSD)
+
 
 DLLs shipped beside the game
 ----------------------------

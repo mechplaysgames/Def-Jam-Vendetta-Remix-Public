@@ -101,7 +101,7 @@ real Windows PC does the same. Please report your Windows version and graphics c
 
 ## Known issues
 
-- The top resolution step ("4K + smoothest") drops below full speed on the Da Bridge stage.
+- See the known issues in the README.
 
 ## Reporting
 

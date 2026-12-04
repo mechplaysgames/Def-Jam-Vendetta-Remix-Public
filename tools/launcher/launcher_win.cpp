@@ -3,6 +3,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include <commdlg.h>
+#include <functional>
 #include <string>
 
 std::string ps2xWinChooseDisc()
@@ -10,12 +11,62 @@ std::string ps2xWinChooseDisc()
     char file[MAX_PATH * 4] = "";
     OPENFILENAMEA ofn{};
     ofn.lStructSize = sizeof(ofn);
-    ofn.lpstrFilter = "Disc images (*.iso)\0*.iso\0All files\0*.*\0";
+    ofn.lpstrFilter = "Disc images (*.iso, *.chd)\0*.iso;*.chd\0All files\0*.*\0";
     ofn.lpstrFile = file;
     ofn.nMaxFile = sizeof(file);
     ofn.lpstrTitle = "Choose your Def Jam Vendetta disc file";
     // NOCHANGEDIR: the launcher relies on staying in the game folder
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
     return GetOpenFileNameA(&ofn) ? std::string(file) : std::string();
+}
+
+// Run a console program without showing a console window, passing each line it prints to onLine.
+// Returns its exit code, or -1 if it could not be started.
+int ps2xWinRun(const std::string &commandLine, const std::function<void(const std::string &)> &onLine)
+{
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    HANDLE readPipe = nullptr, writePipe = nullptr;
+    if (!CreatePipe(&readPipe, &writePipe, &sa, 0))
+        return -1;
+    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
+    STARTUPINFOA si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = writePipe;
+    si.hStdError = writePipe;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    PROCESS_INFORMATION pi{};
+    std::string cmd = commandLine; // CreateProcess may write to it
+    if (!CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+    {
+        CloseHandle(readPipe);
+        CloseHandle(writePipe);
+        return -1;
+    }
+    CloseHandle(writePipe);
+    std::string line;
+    char buf[512];
+    DWORD got = 0;
+    while (ReadFile(readPipe, buf, sizeof(buf), &got, nullptr) && got > 0)
+        for (DWORD i = 0; i < got; ++i)
+        {
+            if (buf[i] == '\n' || buf[i] == '\r')
+            {
+                if (!line.empty() && onLine)
+                    onLine(line);
+                line.clear();
+            }
+            else
+                line += buf[i];
+        }
+    if (!line.empty() && onLine)
+        onLine(line);
+    CloseHandle(readPipe);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return static_cast<int>(code);
 }
 #endif

@@ -1398,6 +1398,8 @@ private:
     const char *m_readbackReason = "other";
     std::string m_readbackDetail;
     std::unordered_map<std::string, std::pair<uint64_t, uint64_t>> m_readbackStats;
+    std::unordered_map<std::string, double> m_readbackMs; // GPU wait + download time per readback kind (trace)
+    std::unordered_map<std::string, uint64_t> m_clutLoads; // palette loads by kind (trace)
     GLuint m_drawProgram = 0;
     GLuint m_scaleProgram = 0;
     GLint m_scaleArgs = -1;
@@ -1691,11 +1693,18 @@ void GSGpuRendererImpl::ensureClean(GSCpuBackend &cpu, Surface *s)
     refreshRows(cpu, *s, y0, y1);
 }
 
+static bool s_gpuTraceOn()
+{
+    static const bool on = std::getenv("PS2X_GPU_TRACE") != nullptr;
+    return on;
+}
+
 void GSGpuRendererImpl::readbackRows(GSCpuBackend &cpu, Surface &s, uint32_t y0, uint32_t y1)
 {
     if (y0 > y1 || y0 >= s.height)
         return;
     y1 = std::min(y1, s.height - 1u);
+    const auto readbackStart = std::chrono::steady_clock::now();
     if (m_batch.color == &s || m_batch.depth == &s)
         flush();
     const uint32_t rows = y1 - y0 + 1u;
@@ -1723,6 +1732,7 @@ void GSGpuRendererImpl::readbackRows(GSCpuBackend &cpu, Surface &s, uint32_t y0,
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(0, 0, static_cast<GLsizei>(s.width), static_cast<GLsizei>(rows), GL_RED_INTEGER, GL_UNSIGNED_INT, pixels.data());
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+    const double readbackMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - readbackStart).count();
 
     std::lock_guard<std::mutex> lock(cpu.m_mutex);
     cpu.FlushPendingUnlocked(GSCpuBackend::FlushReason::Readback);
@@ -1741,6 +1751,7 @@ void GSGpuRendererImpl::readbackRows(GSCpuBackend &cpu, Surface &s, uint32_t y0,
         auto &stat = m_readbackStats[key];
         ++stat.first;
         stat.second += rows;
+        m_readbackMs[key] += readbackMs;
     }
 }
 
@@ -2910,9 +2921,16 @@ void GSGpuRendererImpl::traceCapture()
     if (s_trace && (m_captures % 300u) == 0u && !m_readbackStats.empty())
     {
         for (const auto &e : m_readbackStats)
-            std::fprintf(stderr, "[gpu]   readback %s: %llu times, %llu rows\n", e.first.c_str(),
-                         static_cast<unsigned long long>(e.second.first), static_cast<unsigned long long>(e.second.second));
+            std::fprintf(stderr, "[gpu]   readback %s: %llu times, %llu rows, %.1f ms\n", e.first.c_str(),
+                         static_cast<unsigned long long>(e.second.first), static_cast<unsigned long long>(e.second.second),
+                         m_readbackMs[e.first]);
         m_readbackStats.clear();
+        m_readbackMs.clear();
+        int shown = 0;
+        for (const auto &e : m_clutLoads)
+            if (shown++ < 12)
+                std::fprintf(stderr, "[gpu]   %s: %llu times\n", e.first.c_str(), static_cast<unsigned long long>(e.second));
+        m_clutLoads.clear();
     }
 }
 
@@ -2945,7 +2963,22 @@ void GSGpuRendererImpl::beforeCommand(GSCpuBackend &cpu, const GSCpuBackend::Com
         break;
     }
     case Kind::LoadClut:
-        if (command.tex0.cld != 0u)
+        // The GS loads a palette only for an indexed texture (PSMT8/8H/4/4HL/4HH) with CLD 1-5, as the CPU backend
+        // checks before reading local memory; TEX0 writes for other textures with CLD set need no sync.
+        // PS2X_GPU_CLUTMODE (tests): 1 = sync the old 256 x 16 box, 2 = also for every CLD and format.
+    {
+        static const int s_clutMode = std::getenv("PS2X_GPU_CLUTMODE") ? std::atoi(std::getenv("PS2X_GPU_CLUTMODE")) : 0;
+        if (s_gpuTraceOn() && command.tex0.cld != 0u)
+        {
+            char key[96];
+            std::snprintf(key, sizeof(key), "cbp=%x psm=%x cpsm=%x csm=%u cld=%u owner0=%d owner511=%d", command.tex0.cbp,
+                          command.tex0.psm, command.tex0.cpsm, command.tex0.csm, command.tex0.cld, m_pageOwner[0] != nullptr,
+                          m_pageOwner[511] != nullptr);
+            ++m_clutLoads[std::string("clut load ") + key];
+        }
+        const bool indexedPsm = command.tex0.psm == 0x13u || command.tex0.psm == 0x1Bu || command.tex0.psm == 0x14u ||
+                                command.tex0.psm == 0x24u || command.tex0.psm == 0x2Cu;
+        if (command.tex0.cld != 0u && (s_clutMode == 2 || (command.tex0.cld <= 5u && indexedPsm)))
         {
             const bool csm1 = command.tex0.csm != 0u;
             const uint32_t bw = csm1 ? std::max<uint32_t>(command.texclut.cbw, 1u) : 1u;
@@ -2953,9 +2986,38 @@ void GSGpuRendererImpl::beforeCommand(GSCpuBackend &cpu, const GSCpuBackend::Com
             const uint32_t y0 = csm1 ? command.texclut.cov : 0u;
             flush();
             m_readbackReason = "clut";
-            syncVram(cpu, command.tex0.cbp, bw, command.tex0.cpsm, x0, y0, x0 + 255u, y0 + 15u);
+            if (s_gpuTraceOn())
+            {
+                char detail[64];
+                std::snprintf(detail, sizeof(detail), " cbp=%x cpsm=%x csm=%u psm=%x", command.tex0.cbp, command.tex0.cpsm, command.tex0.csm, command.tex0.psm);
+                m_readbackDetail = detail;
+            }
+            const bool fourBit = command.tex0.psm == 0x14u || command.tex0.psm == 0x24u || command.tex0.psm == 0x2Cu;
+            if (s_clutMode != 0)
+                syncVram(cpu, command.tex0.cbp, bw, command.tex0.cpsm, x0, y0, x0 + 255u, y0 + 15u);
+            else if (!csm1)
+            {
+                // CSM1: the palette is whole blocks from CBP on (64 to 1024 bytes, wrapping at the end of local
+                // memory). Only those blocks' pages: a box from a CBP that is not page aligned also took in the next
+                // page, which for CBP 0x3fff (Da Bridge) was page 0, the frame buffer, synced every frame.
+                const uint32_t bytes = (fourBit ? 16u : 256u) * (command.tex0.cpsm == 0u || command.tex0.cpsm == 1u ? 4u : 2u);
+                const uint32_t blocks = (bytes + 255u) / 256u;
+                std::vector<uint16_t> pages;
+                for (uint32_t i = 0; i < blocks; ++i)
+                {
+                    const uint32_t page = ((command.tex0.cbp + i) & 0x3FFFu) / 32u;
+                    if (m_pageOwner[page] && (pages.empty() || pages.back() != page))
+                        pages.push_back(static_cast<uint16_t>(page));
+                }
+                if (m_authoritative && !pages.empty())
+                    syncPages(cpu, pages);
+            }
+            else // CSM2: one row of 256 16-bit entries at (COU * 16, COV), CBW wide
+                syncVram(cpu, command.tex0.cbp, bw, command.tex0.cpsm, x0, y0, x0 + 255u, y0);
+            m_readbackDetail.clear();
         }
         break;
+    }
     case Kind::ClearFramebuffer:
     {
         flush();

@@ -201,5 +201,29 @@ if [[ -f "$OUT/ps2EntryRunner.exe" ]]; then
     { echo "launcher build FAILED:"; grep -E 'error|undefined|multiple definition' "$W/launcher.log" | sed -E 's#/[^ :]*/tools/launcher/##' | cut -c1-240 | head -40; } | tee -a "$OUT/summary.txt"
   fi
 fi
+if [[ -f "$OUT/ps2EntryRunner.exe" ]]; then
+  # chd2iso_native.exe turns a .chd disc image into the .iso the launcher sets up from. It uses libchdr
+  # (BSD-3-Clause, with its bundled LZMA, zlib (miniz), zstd and FLAC decoders), fetched once at a fixed commit.
+  say "Building the .chd converter"
+  LIBCHDR_COMMIT=72db197125ab29f1ef3bec4066884ec0e10851c8
+  CH="$W/libchdr"
+  if [[ "$(git -C "$CH" rev-parse HEAD 2>/dev/null)" != "$LIBCHDR_COMMIT" ]]; then
+    rm -rf "$CH"
+    git clone -q https://github.com/rtissera/libchdr "$CH" && git -C "$CH" checkout -q "$LIBCHDR_COMMIT" \
+      && git -C "$CH" submodule update -q --init --recursive || echo "could not fetch libchdr" >> "$OUT/summary.txt"
+  fi
+  WCC="${WCXX%++}"; [[ "$WCC" == *clang ]] || WCC="${WCXX%g++}gcc"
+  CHINC=(-I "$CH/include"); for d in "$CH"/deps/lzma-*/include "$CH"/deps/miniz-* "$CH"/deps/zstd-*/lib; do CHINC+=(-I "$d"); done
+  if [[ -f "$CH/unity.c" ]] && \
+     "$WCC" -O2 -c "${CHINC[@]}" "$CH/unity.c" -o "$W/chdr_unity.o" > "$W/chd2iso.log" 2>&1 && \
+     "$WCXX" -O2 -std=c++17 -static -I "$CH/include" -o "$OUT/chd2iso_native.exe" \
+       "$ROOT/tools/chd2iso/chd2iso_native.cpp" "$W/chdr_unity.o" >> "$W/chd2iso.log" 2>&1; then
+    cp -f "$CH/LICENSE.txt" "$OUT/libchdr-LICENSE.txt"
+    echo "PRODUCED: chd2iso_native.exe, $(stat -c %s "$OUT/chd2iso_native.exe") bytes" | tee -a "$OUT/summary.txt"
+  else
+    rm -f "$OUT/chd2iso_native.exe"
+    { echo "chd2iso build FAILED:"; grep -E 'error|undefined' "$W/chd2iso.log" | cut -c1-240 | head -20; } | tee -a "$OUT/summary.txt"
+  fi
+fi
 sed -n '1,45p' "$OUT/summary.txt"
 echo "inner build finished"

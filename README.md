@@ -18,7 +18,7 @@ and loading a user works there. Story mode and two players are barely tested. Re
 
 - Runs natively at 60 fps, drawn at up to 4K and beyond, in 16:9 widescreen or the original 4:3
 - A launcher, and an in-game settings panel (F1, or both sticks pressed in on a controller)
-- Keyboard and controller support, with optional Xbox and Switch button prompts
+- Keyboard and controller support with button mapping, and optional Xbox and Switch button prompts
 - Optional extras made on your own PC from your own disc: movies re-made at four times the detail and at
   60 fps, and sharper text and textures
 - An unlock-all switch, and crash reports to send when something goes wrong
@@ -40,7 +40,7 @@ You need 64-bit Linux, a graphics card with OpenGL 4.5, about 10 GB of free spac
 **Windows (experimental, first test build):** download `defjam-vendetta-windows-x86_64.zip` from the
 release page, unzip it, open `DefJamLauncher.exe` and give it your `.iso`. Details and what to look for are in
 [tools/windows/README-WINDOWS.txt](tools/windows/README-WINDOWS.txt), which is also inside the zip. It has only
-been run under Proton so far, where fights ran a little slow; reports from real Windows PCs are very welcome.
+been run under Proton so far, where the sound falls behind in fights; reports from real Windows PCs are very welcome.
 
 **From a terminal (any recent Linux):**
 
@@ -67,12 +67,14 @@ of graphics-card time, so it is best left overnight.
 
 ## Known issues
 
-- Windows: only run under Proton so far, where fights ran at about 50 frames per second instead of 60.
-  `.chd` discs and the optional extras are Linux-only for now.
+- On the top resolution step ("4K + smoothest") Grimeyville drops well below 60 frames per second at times, even
+  on an RTX 4090. The step below holds full speed there.
+- Windows: only run under Proton so far, not yet on a real Windows PC. There a fight now holds 60 frames per second
+  at "4K + smoother edges", but the sound falls behind during fights and probably crackles.
+  The optional extras are Linux-only for now.
 - Only tested on Bazzite with an NVIDIA card. The ready-made program is built to run on other distributions
   (glibc 2.35 or newer), but that and AMD or Intel cards are untested.
 - Story mode (including saving its progress) and two players are barely tested.
-- The highest resolution step drops below full speed on the Da Bridge stage.
 
 Found something? [Open an issue](https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/issues) and attach
 `run.log`. Please do not attach or link game files.

@@ -2,10 +2,13 @@
 // Original artwork only (drawn with shapes and a system font); no game assets are used.
 // Build: tools/launcher/build_launcher.sh (inside the ps2dev distrobox). Run on the host: ./DefJamLauncher
 #include "raylib.h"
+#include "../input/ps2x_controls.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -24,6 +27,7 @@
 #include <process.h>
 #include <stdlib.h>
 std::string ps2xWinChooseDisc(); // launcher_win.cpp: the standard "Open" box; empty if cancelled
+int ps2xWinRun(const std::string &commandLine, const std::function<void(const std::string &)> &onLine); // launcher_win.cpp
 extern "C" __declspec(dllimport) int __stdcall CreateHardLinkA(const char *newName, const char *existingName, void *security);
 static inline int ps2xSetEnv(const char *name, const char *value, int overwrite)
 {
@@ -56,6 +60,7 @@ namespace
         int prompts = 0;    // button prompts: 0 PlayStation (as on the disc), 1 Xbox, 2 Switch (PS2X_PROMPTS)
         int unlock = 0;     // every fighter and stage selectable (PS2X_UNLOCK_ALL)
         int sfxgauss = 0;   // sound-effect voices blended the way the console did (PS2X_SPU2_INTERP=gauss)
+        int rumble = 1;     // controller vibration (PS2X_RUMBLE=0 turns it off)
         int capture = 0;    // save the game's images to textures_dump/ on the next run only (PS2X_TEX_DUMP); not stored
     };
 
@@ -90,7 +95,7 @@ namespace
     const char *kIso = "iso/Def Jam - Vendetta (USA).iso";
 #if defined(_WIN32)
     const char *kSubtitle = "RECOMPILED FOR WINDOWS";
-    const char *kDiscTypes = ".iso"; // .chd is not supported on Windows yet
+    const char *kDiscTypes = ".iso or .chd";
 #else
     const char *kSubtitle = "RECOMPILED FOR LINUX";
     const char *kDiscTypes = ".iso or .chd";
@@ -117,7 +122,7 @@ namespace
         case 6: return "3072 x 2688";
         case 8: return "4K  (3840 x 2160)";
         case 10: return "4K + smoother edges";
-        case 12: return "4K + smoothest  (may slow down)";
+        case 12: return "4K + smoothest";
         default: return "?";
         }
     }
@@ -427,6 +432,7 @@ namespace
         return true;
     }
 
+    bool winExtract(); // below: extracts iso/ into disc/
     bool winSetup(const std::string &disc)
     {
         if (disc.empty())
@@ -434,9 +440,37 @@ namespace
             setupLog("Choose your disc file first");
             return false;
         }
+        if (hasExt(disc, ".chd"))
+        {
+            // chd2iso_native.exe (tools/chd2iso, built with libchdr) writes the ISO into the game folder; its
+            // progress lines go to the window and install.log.
+            _mkdir("iso");
+            PathInfo have;
+            if (!(pathInfo(kIso, have) && have.file && have.size == kIsoBytes))
+            {
+                setupLog("Converting the .chd to an .iso (a few minutes)");
+                const int code = ps2xWinRun("\"chd2iso_native.exe\" \"" + disc + "\" \"" + kIso + "\"",
+                                            [](const std::string &line) { setupLog(line); });
+                if (code == -1)
+                {
+                    setupLog("chd2iso_native.exe is missing: download the Windows package again");
+                    return false;
+                }
+                PathInfo made;
+                if (code != 0 || !(pathInfo(kIso, made) && made.file))
+                    return false; // the converter said why
+                if (made.size != kIsoBytes)
+                {
+                    std::remove(kIso);
+                    setupLog("This .chd is not the USA disc (SLUS-20639): its ISO is not 2,216,034,304 bytes");
+                    return false;
+                }
+            }
+            return winExtract();
+        }
         if (!hasExt(disc, ".iso"))
         {
-            setupLog("On Windows the disc must be an .iso file for now (.chd is not supported yet)");
+            setupLog(std::string("The disc must be an ") + kDiscTypes + " file");
             return false;
         }
         PathInfo info;
@@ -487,6 +521,11 @@ namespace
                 }
             }
         }
+        return winExtract();
+    }
+
+    bool winExtract()
+    {
         setupLog("Extracting the disc");
         FILE *iso = std::fopen(kIso, "rb");
         unsigned char pvd[2048];
@@ -603,8 +642,51 @@ namespace
         return slash == std::string::npos ? "." : path.substr(0, slash);
     }
 
+    // Steam Deck (LCD "Jupiter" or OLED "Galileo"), from the firmware's product name. PS2X_STEAMDECK=1 / 0 overrides.
+    bool isSteamDeckUncached();
+    bool isSteamDeck()
+    {
+        static const bool deck = isSteamDeckUncached();
+        return deck;
+    }
+    bool isSteamDeckUncached()
+    {
+        if (const char *v = std::getenv("PS2X_STEAMDECK"))
+            return v[0] == '1';
+#if defined(_WIN32)
+        return false;
+#else
+        char vendor[64] = "", product[64] = "";
+        if (FILE *f = std::fopen("/sys/devices/virtual/dmi/id/board_vendor", "r"))
+        {
+            if (!std::fgets(vendor, sizeof(vendor), f)) vendor[0] = 0;
+            std::fclose(f);
+        }
+        if (FILE *f = std::fopen("/sys/devices/virtual/dmi/id/product_name", "r"))
+        {
+            if (!std::fgets(product, sizeof(product), f)) product[0] = 0;
+            std::fclose(f);
+        }
+        return std::strncmp(vendor, "Valve", 5) == 0 && (std::strncmp(product, "Jupiter", 7) == 0 || std::strncmp(product, "Galileo", 7) == 0);
+#endif
+    }
+
+    // Handheld settings (Steam Deck: 1280 x 800, Xbox-style buttons): 720p detail fitted to the screen, fullscreen,
+    // widescreen, medium sharpening, Xbox button letters.
+    void applyHandheld(Settings &s)
+    {
+        s.scale = 3;
+        s.fullscreen = 1;
+        s.aspect = 1;
+        s.renderer = 0;
+        s.sharp = 2;
+        s.prompts = 1;
+    }
+
     void load(Settings &s)
     {
+        if (!FileExists("launcher.cfg") && isSteamDeck())
+            applyHandheld(s); // first start on a Steam Deck; the player can change anything afterwards
         if (FILE *f = std::fopen("launcher.cfg", "r"))
         {
             char key[64];
@@ -623,6 +705,7 @@ namespace
                 else if (!std::strcmp(key, "sfxgauss")) s.sfxgauss = value;
                 else if (!std::strcmp(key, "prompts")) s.prompts = value;
                 else if (!std::strcmp(key, "unlock")) s.unlock = value;
+                else if (!std::strcmp(key, "rumble")) s.rumble = value;
             }
             std::fclose(f);
         }
@@ -640,6 +723,7 @@ namespace
         s.sfxgauss = s.sfxgauss ? 1 : 0;
         s.prompts = s.prompts < 0 || s.prompts > 2 ? 0 : s.prompts;
         s.unlock = s.unlock ? 1 : 0;
+        s.rumble = s.rumble ? 1 : 0;
     }
 
     void save(const Settings &s)
@@ -648,7 +732,7 @@ namespace
         {
             std::fprintf(f, "scale=%d\nfullscreen=%d\naspect=%d\nrenderer=%d\nperf=%d\nsharp=%d\n", s.scale, s.fullscreen,
                          s.aspect, s.renderer, s.perf, s.sharp);
-            std::fprintf(f, "texhd=%d\nmoviehd=%d\nmovie60=%d\nsfxgauss=%d\nprompts=%d\nunlock=%d\n", s.texhd, s.moviehd, s.movie60, s.sfxgauss, s.prompts, s.unlock);
+            std::fprintf(f, "texhd=%d\nmoviehd=%d\nmovie60=%d\nsfxgauss=%d\nprompts=%d\nunlock=%d\nrumble=%d\n", s.texhd, s.moviehd, s.movie60, s.sfxgauss, s.prompts, s.unlock, s.rumble);
             std::fclose(f);
         }
     }
@@ -773,6 +857,7 @@ namespace
         if (s.unlock) setenv("PS2X_UNLOCK_ALL", "1", 1); else unsetenv("PS2X_UNLOCK_ALL");
         if (s.prompts) setenv("PS2X_PROMPTS", kPromptEnv[s.prompts], 1); else unsetenv("PS2X_PROMPTS");
         if (s.sfxgauss) setenv("PS2X_SPU2_INTERP", "gauss", 1); else unsetenv("PS2X_SPU2_INTERP");
+        if (s.rumble) unsetenv("PS2X_RUMBLE"); else setenv("PS2X_RUMBLE", "0", 1);
         if (s.capture && s.renderer == 0) setenv("PS2X_TEX_DUMP", "1", 1); else unsetenv("PS2X_TEX_DUMP");
 #if defined(_WIN32)
         // The game inherits this program's output files, so its messages land in run.log. Windows joins the
@@ -820,6 +905,7 @@ int main(int argc, char **argv)
 #endif
     const char *selfTest = argc >= 3 && !std::strcmp(argv[1], "--selftest") ? argv[2] : nullptr;
     const bool selfTestExtras = selfTest && argc >= 4 && !std::strcmp(argv[3], "extras");
+    const bool selfTestControls = selfTest && argc >= 4 && !std::strcmp(argv[3], "controls");
 
     Settings s;
     load(s);
@@ -867,11 +953,20 @@ int main(int argc, char **argv)
     const int nSmooth = countFiles("movies_hd", ".x2.h264");
     const int nPrompts[3] = {1, countFiles("textures_prompts/xbox", ".png"), countFiles("textures_prompts/switch", ".png")};
 
-    enum Item { Play, Resolution, Display, Aspect, Sharpen, Renderer, Extras, Quit, HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Back };
-    static const Item kMainPage[] = {Play, Resolution, Display, Aspect, Sharpen, Renderer, Extras, Quit};
-    static const Item kExtrasPage[] = {HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Back};
+    enum Item { Play, Resolution, Display, Aspect, Sharpen, Renderer, Controls, Extras, Quit, HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Rumble, Back };
+    static const Item kMainPage[] = {Play, Resolution, Display, Aspect, Sharpen, Renderer, Controls, Extras, Quit};
+    static const Item kExtrasPage[] = {HdTex, HdMovies, Smooth, Prompts, SfxFilter, Rumble, Unlock, Capture, Perf, Handheld, Back};
+    const int kMainCount = static_cast<int>(sizeof(kMainPage) / sizeof(kMainPage[0]));
+    const int kExtrasCount = static_cast<int>(sizeof(kExtrasPage) / sizeof(kExtrasPage[0]));
+    bool handheldDone = false; // "applied" shown on the Handheld row until the page is left
     bool extras = selfTestExtras;
     int selected = 0;
+    // Controls page: one row per PS2 button, then "reset to defaults" and "back" (tools/input/ps2x_controls.h).
+    bool controlsPage = selfTestControls, waiting = false;
+    int ctlSelected = 0;
+    double waitStart = 0.0;
+    ps2x_controls::Map ctlMap = ps2x_controls::load();
+    const int kCtlReset = ps2x_controls::ButtonCount, kCtlBack = ps2x_controls::ButtonCount + 1, kCtlRows = ps2x_controls::ButtonCount + 2;
     bool start = false, quit = false;
     int frames = 0;
 
@@ -898,6 +993,122 @@ int main(int argc, char **argv)
                 accept = true;
             if (IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT))
                 back = true;
+        }
+        if (controlsPage)
+        {
+            if (waiting)
+            {
+                // The next key or controller button pressed becomes the mapping; nothing for 5 s cancels.
+                int key = 0, padIn = -1;
+                while (const int k = GetKeyPressed())
+                    if (key == 0 && !ps2x_controls::keyReserved(k))
+                        key = k;
+                // raylib's button numbers, in ps2x_controls' order (A B X Y LB RB Back Start Guide LS RS, D-pad, LT RT)
+                static const int kRaylib[ps2x_controls::PadInputCount] = {
+                    GAMEPAD_BUTTON_RIGHT_FACE_DOWN, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT, GAMEPAD_BUTTON_RIGHT_FACE_LEFT, GAMEPAD_BUTTON_RIGHT_FACE_UP,
+                    GAMEPAD_BUTTON_LEFT_TRIGGER_1, GAMEPAD_BUTTON_RIGHT_TRIGGER_1, GAMEPAD_BUTTON_MIDDLE_LEFT, GAMEPAD_BUTTON_MIDDLE_RIGHT,
+                    GAMEPAD_BUTTON_MIDDLE, GAMEPAD_BUTTON_LEFT_THUMB, GAMEPAD_BUTTON_RIGHT_THUMB, GAMEPAD_BUTTON_LEFT_FACE_UP,
+                    GAMEPAD_BUTTON_LEFT_FACE_RIGHT, GAMEPAD_BUTTON_LEFT_FACE_DOWN, GAMEPAD_BUTTON_LEFT_FACE_LEFT,
+                    GAMEPAD_BUTTON_LEFT_TRIGGER_2, GAMEPAD_BUTTON_RIGHT_TRIGGER_2};
+                for (int pad = 0; pad < 4 && padIn < 0; ++pad)
+                    if (IsGamepadAvailable(pad))
+                        for (int i = 0; i < ps2x_controls::PadInputCount && padIn < 0; ++i)
+                            if (IsGamepadButtonPressed(pad, kRaylib[i]))
+                                padIn = i;
+                if (t - waitStart < 0.15)
+                    key = 0, padIn = -1; // the press that started waiting
+                if (key)
+                    ps2x_controls::bindKey(ctlMap, ctlSelected, key);
+                if (padIn >= 0)
+                    ps2x_controls::bindPad(ctlMap, ctlSelected, padIn);
+                if (key || padIn >= 0 || t - waitStart > 5.0)
+                {
+                    waiting = false;
+                    ps2x_controls::save(ctlMap);
+                }
+            }
+            else
+            {
+                bool clear = IsKeyPressed(KEY_DELETE);
+                for (int pad = 0; pad < 4; ++pad)
+                    if (IsGamepadAvailable(pad) && IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_UP))
+                        clear = true;
+                ctlSelected = (ctlSelected + move + kCtlRows) % kCtlRows;
+                if (accept && ctlSelected < ps2x_controls::ButtonCount)
+                {
+                    waiting = true;
+                    waitStart = t;
+                    while (GetKeyPressed()) {}
+                }
+                else if (accept && ctlSelected == kCtlReset)
+                {
+                    ctlMap = ps2x_controls::defaults();
+                    ps2x_controls::save(ctlMap);
+                }
+                else if (clear && ctlSelected < ps2x_controls::ButtonCount)
+                {
+                    ctlMap.b[ctlSelected] = ps2x_controls::Binding{};
+                    ps2x_controls::save(ctlMap);
+                }
+                if (back || (accept && ctlSelected == kCtlBack))
+                    controlsPage = false;
+            }
+            if (IsFileDropped())
+                UnloadDroppedFiles(LoadDroppedFiles());
+
+            BeginDrawing();
+            background(W, H, t);
+            DrawRectangle(0, 0, W, H, Color{0, 0, 0, 110});
+            const char *title = "CONTROLS";
+            text(titleFont, title, 480.0f - textWidth(titleFont, title, 44.0f) / 2.0f, 18.0f, 44.0f, Color{240, 200, 60, 255});
+            const float rowX = 110.0f, rowW = 740.0f, rowY0 = 104.0f, rowH = 24.0f;
+            const float colKeys = rowX + 190.0f, colPad = rowX + 500.0f;
+            text(uiFont, "PS2 BUTTON", rowX + 18.0f, rowY0 - 24.0f, 15.0f, Color{240, 200, 60, 230});
+            text(uiFont, "KEYBOARD", colKeys, rowY0 - 24.0f, 15.0f, Color{240, 200, 60, 230});
+            text(uiFont, "CONTROLLER", colPad, rowY0 - 24.0f, 15.0f, Color{240, 200, 60, 230});
+            for (int i = 0; i < kCtlRows; ++i)
+            {
+                const float y = rowY0 + i * rowH;
+                const bool on = i == ctlSelected;
+                const float pulse = on ? 0.5f + 0.5f * std::sin(t * 6.0) : 0.0f;
+                if (on)
+                    slab(rowX - 10.0f, y - 1.0f, rowW + 20.0f, rowH - 1.0f, 8.0f, Color{(unsigned char)(200 + 40 * pulse), 24, 30, 255}, Color{120, 8, 12, 255});
+                else
+                    slab(rowX, y, rowW, rowH - 4.0f, 7.0f, Color{0, 0, 0, 150}, Color{0, 0, 0, 200});
+                const Color fg = on ? Color{255, 255, 255, 255} : Color{215, 215, 220, 255};
+                if (i < ps2x_controls::ButtonCount)
+                {
+                    const ps2x_controls::Binding &b = ctlMap.b[i];
+                    text(uiFont, ps2x_controls::kButtonLabel[i], rowX + 18.0f, y + 3.0f, 16.0f, fg);
+                    const Color vc = on ? Color{255, 230, 120, 255} : Color{200, 200, 205, 255};
+                    if (on && waiting)
+                    {
+                        char wait[80];
+                        std::snprintf(wait, sizeof(wait), "Press a key or controller button...  (%d)", 5 - (int)(t - waitStart));
+                        text(uiFont, wait, colKeys, y + 3.0f, 16.0f, vc);
+                    }
+                    else
+                    {
+                        text(uiFont, ps2x_controls::keysText(b).c_str(), colKeys, y + 3.0f, 16.0f, vc);
+                        text(uiFont, ps2x_controls::padText(b), colPad, y + 3.0f, 16.0f, vc);
+                    }
+                }
+                else
+                    text(uiFont, i == kCtlReset ? "RESET TO DEFAULTS" : "<  BACK", rowX + 18.0f, y + 3.0f, 16.0f, fg);
+            }
+            const char *help1 = "Enter / Cross: change, then press the new key or button     Delete / Triangle: clear     Esc / Circle: back";
+            const char *help2 = "Saved to controls.cfg. Also on the Controls page of the in-game settings panel (F1 or L3+R3).";
+            text(uiFont, help1, 480.0f - textWidth(uiFont, help1, 14.0f) / 2.0f, 552.0f, 14.0f, Color{215, 215, 220, 230});
+            text(uiFont, help2, 480.0f - textWidth(uiFont, help2, 14.0f) / 2.0f, 574.0f, 14.0f, Color{230, 220, 190, 220});
+            EndDrawing();
+            if (selfTest && ++frames == 5)
+            {
+                Image img = LoadImageFromScreen();
+                ExportImage(img, selfTest);
+                UnloadImage(img);
+                quit = true;
+            }
+            continue;
         }
         // ---- first-time setup ----
         const bool needDisc = !haveDisc || !haveIso;
@@ -967,10 +1178,10 @@ int main(int argc, char **argv)
         const bool setupBusy = setup.pid > 0;
 
         const Item *items = extras ? kExtrasPage : kMainPage;
-        const int Count = extras ? 9 : 8;
-        const auto isAction = [](Item it) { return it == Play || it == Quit || it == Extras || it == Back; };
+        const int Count = extras ? kExtrasCount : kMainCount;
+        const auto isAction = [](Item it) { return it == Play || it == Quit || it == Extras || it == Back || it == Controls || it == Handheld; };
 
-        const float rowX = hasCover ? 548.0f : 150.0f, rowY0 = hasCover ? 176.0f : 228.0f, rowH = std::fmin(40.0f, (540.0f - rowY0) / (extras ? 9 : 8)), rowW = hasCover ? 372.0f : 660.0f;
+        const float rowX = hasCover ? 548.0f : 150.0f, rowY0 = hasCover ? 176.0f : 228.0f, rowH = std::fmin(40.0f, (540.0f - rowY0) / static_cast<float>(std::max(kMainCount, kExtrasCount))), rowW = hasCover ? 372.0f : 660.0f;
         const float labelSize = hasCover ? 19.0f : (rowH < 38.0f ? 22.0f : 26.0f), valueSize = hasCover ? 16.0f : (rowH < 38.0f ? 20.0f : 24.0f);
         const Vector2 mouse = GetMousePosition();
         for (int i = 0; i < Count; ++i)
@@ -1023,6 +1234,7 @@ int main(int argc, char **argv)
             case SfxFilter: s.sfxgauss ^= 1; break;
             case Prompts: s.prompts = (s.prompts + change + 3) % 3; break;
             case Unlock: s.unlock ^= 1; break;
+            case Rumble: s.rumble ^= 1; break;
             case Capture: s.capture ^= 1; break;
             default: break;
             }
@@ -1047,11 +1259,13 @@ int main(int argc, char **argv)
                 startChooser(setup);
         }
         if (accept && cur == Quit) quit = true;
-        if (accept && cur == Extras) { extras = true; selected = 0; }
-        else if (extras && (back || (accept && cur == Back))) { extras = false; selected = 6; }
+        if (accept && cur == Handheld) { applyHandheld(s); save(s); handheldDone = true; }
+        if (accept && cur == Controls) { controlsPage = true; ctlSelected = 0; ctlMap = ps2x_controls::load(); back = false; }
+        else if (accept && cur == Extras) { extras = true; selected = 0; }
+        else if (extras && (back || (accept && cur == Back))) { extras = false; selected = 7; handheldDone = false; }
         else if (back) quit = true;
         items = extras ? kExtrasPage : kMainPage;
-        const int rows = extras ? 9 : 8;
+        const int rows = extras ? kExtrasCount : kMainCount;
 
         BeginDrawing();
         if (hasCover)
@@ -1149,8 +1363,17 @@ int main(int argc, char **argv)
             case Renderer: label = "RENDERER"; std::snprintf(value, sizeof(value), "%s", hasCover ? (s.renderer ? "Software" : "GPU") : kRendererNames[s.renderer]); break;
             case Perf: label = hasCover ? "PERF LOG" : "PERFORMANCE LOG"; std::snprintf(value, sizeof(value), "%s", s.perf ? "On (run.log)" : "Off"); break;
             case Quit: label = "QUIT"; break;
+            case Controls: label = "CONTROLS  >"; break;
             case Extras: label = hasCover ? "EXTRAS  >" : "EXTRAS AND HI-RES  >"; break;
             case Back: label = "<  BACK"; break;
+            case Rumble:
+                label = "VIBRATION";
+                std::snprintf(value, sizeof(value), "%s", s.rumble ? "On" : "Off");
+                break;
+            case Handheld:
+                label = hasCover ? "HANDHELD" : "HANDHELD SETTINGS";
+                std::snprintf(value, sizeof(value), "%s", handheldDone ? "Applied" : (isSteamDeck() ? "Steam Deck" : "Apply"));
+                break;
             case HdTex:
                 label = hasCover ? "HI-RES IMAGES" : "HI-RES TEXT AND TEXTURES";
                 if (nTex == 0) std::snprintf(value, sizeof(value), "None installed");
@@ -1259,6 +1482,8 @@ int main(int argc, char **argv)
             case SfxFilter: help = "Blends sound effects the way the PS2's sound chip did. Music and movie sound are not affected."; break;
             case Unlock: help = "Every fighter, stage and gallery picture is unlocked. A user record saved while this is on keeps them."; break;
             case Capture: help = "Saves every image the game draws to textures_dump/ for upscaling. Slower. Switches itself off after one run."; break;
+            case Rumble: help = "Shakes your controller when the game would shake a DualShock 2 (if the game's own vibration option is on)."; break;
+            case Handheld: help = "Steam Deck and other small screens: 720p detail, fullscreen, 16:9, medium sharpening, Xbox button letters."; break;
             case Perf: help = "Writes speed measurements to run.log once a second."; break;
             default: help = "Esc / Circle: back to the main menu"; break;
             }
@@ -1269,7 +1494,7 @@ int main(int argc, char **argv)
             const char *help = "Arrows / D-pad: choose and change     Enter / Cross / Start: select     Esc: quit";
             text(uiFont, help, 480.0f - textWidth(uiFont, help, 16.0f) / 2.0f, 552.0f, 16.0f, Color{200, 200, 205, 200});
         }
-        const char *keys = ready ? "In game:  F1 or L3+R3 settings   F11 fullscreen   Arrows + Z X C V   Enter = Start" : "";
+        const char *keys = ready ? "In game:  F1 or L3+R3 settings   F11 fullscreen   Buttons: see Controls" : "";
         text(uiFont, keys, 480.0f - textWidth(uiFont, keys, 14.0f) / 2.0f, 574.0f, 14.0f, Color{160, 160, 165, 200});
         EndDrawing();
 

@@ -25,12 +25,13 @@ Double-click `DefJamLauncher` in the game folder (or run `./DefJamLauncher`). Pi
 Whatever you pick, the picture is fitted to your screen, so a 4K screen always gets a 3840 x 2160 picture;
 the row sets how much detail goes into it. "2K" on a 4K screen is a 2K picture enlarged.
 
-The top step is labelled "may slow down" because it does: on the Da Bridge stage the game drops below full speed and the
-sound hiccups. "4K + smoother edges" holds full speed there.
+The top step, "4K + smoothest", needs the most from the graphics card. On an RTX 4090 it holds full speed on
+most stages, but Grimeyville drops well below it at times. "4K + smoother edges" holds full speed there, so pick
+it for Grimeyville, or on a slower card if the game stutters.
 
 ## Controls
 
-A controller works as on the console. On the keyboard:
+A controller works as on the console. These are the default keys:
 
 | Key | Button |
 |---|---|
@@ -45,6 +46,28 @@ A controller works as on the console. On the keyboard:
 | Tab | Select |
 | F11, or double-click the mouse | Fullscreen on or off |
 | F1 | Settings panel |
+
+### Changing the buttons
+
+Open **Controls** in the launcher, or in the settings panel while playing. Each PS2 button has a keyboard key
+and a controller button. Choose a row with Cross / Enter, then press the key or controller button you want for it;
+waiting 5 seconds cancels. Triangle / Delete clears a row, and **Reset to defaults** brings back the table above.
+A key or button can only do one thing, so giving it to a new row takes it off the old one.
+
+Changes made while playing work at once. They are saved in `controls.cfg` in the game folder; delete that file to
+go back to the defaults. F1, F2, F3 and F11 cannot be mapped. The settings panel itself always uses the D-pad or
+arrows, A / Enter and B / Backspace, so a mapping can never lock you out of it.
+
+### Vibration
+
+A controller that can rumble does so when the game asks for it. Turn it off with **VIBRATION** in the settings
+panel or on the launcher's Extras page.
+
+### Steam Deck
+
+The first time the launcher starts on a Steam Deck it picks settings for the Deck's screen: full screen, 16:9,
+sharp, Xbox-style button prompts and a lower resolution step that keeps full speed. **HANDHELD SETTINGS** on the
+Extras page puts them back if you have changed them.
 
 ## Changing settings while playing
 

@@ -8,6 +8,8 @@ RT=tools/PS2Recomp/ps2xRuntime
 BUILD=tools/PS2Recomp/out/build
 # this project's own runtime files (the renderer; an empty VU1 table until programs have been translated)
 cp -f tools/gpu/gs_gpu_renderer.h "$RT/include/runtime/gs/gs_gpu_renderer.h"
+cmp -s tools/input/ps2x_controls.h "$RT/include/ps2x_controls.h" || cp -f tools/input/ps2x_controls.h "$RT/include/ps2x_controls.h"
+cmp -s tools/input/ps2x_rumble.cpp "$RT/src/lib/ps2_rumble.cpp" || cp -f tools/input/ps2x_rumble.cpp "$RT/src/lib/ps2_rumble.cpp"
 cmp -s tools/gpu/gs_gpu_renderer.cpp "$RT/src/lib/gs/gs_gpu_renderer.cpp" || cp -f tools/gpu/gs_gpu_renderer.cpp "$RT/src/lib/gs/gs_gpu_renderer.cpp"
 if [[ ! -f "$RT/src/lib/vu/vu1_aot_generated.cpp" && ! -f vu1_dump/index.txt ]]; then
   EMPTY="$(mktemp -d)"; : > "$EMPTY/index.txt"
