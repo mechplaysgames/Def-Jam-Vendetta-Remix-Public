@@ -3,6 +3,16 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
+## Unreleased
+
+- Fixed: Grimeyville on the top resolution step ("4K + smoothest") no longer falls to a few frames per second for
+  seconds at a time. From "4K + smoother edges" up, the picture is no longer drawn at double height (both steps
+  already draw more rows than a 4K screen has), which halves the work; Grimeyville at the top step now holds 60
+  on an RTX 4090
+- When the graphics card cannot keep up, the game now slows a little instead of letting frames pile up, which
+  showed as long stretches at a few frames per second while the game ran on underneath
+  (`PS2X_GPU_MAXQUEUE`, default 2 frames; 0 turns it off)
+
 ## v0.2.4-test, 2026-12-04
 
 - New: a Cheats page in the settings panel (F1, then CHEATS): Unlock everything, Infinite health and Full

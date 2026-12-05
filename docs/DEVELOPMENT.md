@@ -143,6 +143,23 @@ The game draws 640x224 frames that the display line-doubles, so at 5x only 1120 
 twice as much vertically (`PS2X_GPU_YMUL`, default 2; 1 = square scaling), so every output row is rendered.
 Full-height frames (menus) average the extra rows. Frame-buffer video memory roughly doubles.
 
+From 10x on the default is 1: 224 rows times 10 or 12 is already more than a 4K screen's 2160, so doubling only
+doubled the work. At 12x (7680 x 5376 with doubling) Grimeyville's heavier camera views took the card a little over a
+frame's time, and as nothing made the GS thread wait for the card, frames piled up: the game ran on at 60 (guest
+vsyncs, sound) while the window showed 1-20 fps for 10-20 seconds at a time. No readbacks (7 in a 3.5-minute
+fight) and 18 GB of video memory free (`GL_NVX_gpu_memory_info`), so neither a sync stall nor memory. With YMUL 1
+at 12x: 39 of 41 five-second readings at 59+, lowest 58.0. 4K screenshots side by side showed no difference in
+edges.
+
+### Frame queue limit (`PS2X_GPU_MAXQUEUE`)
+
+After each present the GS thread waits if the card is more than 2 frames behind (`PS2X_GPU_MAXQUEUE`, 0 = off),
+so a card too slow for the chosen scale gives a slightly slower game instead of a pile-up that starves the window.
+With the old 12x doubling forced on Grimeyville it waited about 1600 times in 3.5 minutes (9 s in all): the window
+stayed at 57-60 fps, the game at 55-60 vsyncs a second, with 26 short audio underruns. `PS2X_GPU_TIMING=1` prints
+once a second the card's time per shown frame (GL_TIME_ELAPSED between presents, so it includes idle time), the
+free video memory and evictions on NVIDIA, and the queue waits.
+
 ### Sharper text and HUD (`PS2X_GPU_TEXSMOOTH`)
 
 Text and HUD art are small point-sampled textures; at 5x every font pixel was a 5-6 pixel block. For point-sampled

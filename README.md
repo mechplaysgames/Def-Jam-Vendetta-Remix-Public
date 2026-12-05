@@ -68,8 +68,6 @@ of graphics-card time, so it is best left overnight.
 
 ## Known issues
 
-- On the top resolution step ("4K + smoothest") Grimeyville drops well below 60 frames per second at times, even
-  on an RTX 4090. The step below holds full speed there.
 - Windows: only run under Proton so far, not yet on a real Windows PC. There a fight now holds 60 frames per second
   at "4K + smoother edges", but the sound falls behind during fights and probably crackles.
   The optional extras are Linux-only for now.

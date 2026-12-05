@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1400,6 +1401,22 @@ private:
     std::array<Surface *, 512> m_pageOwner{};
     uint64_t m_ownerEpoch = 1;
     uint64_t m_readbacks = 0;
+    // PS2X_GPU_MAXQUEUE (default 2, 0 = off): the GS thread waits when the graphics card is more than this many
+    // frames behind, so a card that cannot keep up gives a lower frame rate instead of a pile-up that starves the
+    // window's own drawing (seconds at a few frames per second)
+    std::deque<GLsync> m_frameFences;
+    uint64_t m_queueWaits = 0;
+    double m_queueWaitMs = 0.0;
+    // PS2X_GPU_TIMING=1: how long the graphics card spends on each shown frame (GL_TIME_ELAPSED from one present
+    // to the next), read a few frames later so the game never waits for it; a summary once a second
+    std::array<GLuint, 8> m_timeQueries{};
+    std::array<bool, 8> m_timePending{};
+    unsigned m_timeNext = 0;
+    bool m_timeActive = false;
+    double m_timeSum = 0.0, m_timeMax = 0.0;
+    unsigned m_timeCount = 0, m_timeOver = 0;
+    std::chrono::steady_clock::time_point m_timeReport{};
+    void gpuTimingFrame();
     // Why surfaces get written back (PS2X_GPU_TRACE): reason + surface -> count, rows.
     const char *m_readbackReason = "other";
     std::string m_readbackDetail;
@@ -1450,8 +1467,11 @@ bool GSGpuRendererImpl::init()
 {
     m_scale = gpuScale();
     {
+        // Double height only while the 224 real rows times the scale are fewer than a 4K screen's 2160: from 10x
+        // on (2240 and 2688 rows) it only doubled the work, which at 12x was more than the card could keep up with
+        // on Grimeyville (frames piled up and the picture fell to a few fps while the game ran on at 60).
         const char *v = std::getenv("PS2X_GPU_YMUL");
-        const int mul = (v && v[0] != '\0') ? std::clamp(std::atoi(v), 1, 2) : 2;
+        const int mul = (v && v[0] != '\0') ? std::clamp(std::atoi(v), 1, 2) : (m_scale >= 10 ? 1 : 2);
         m_scaleY = m_scale * mul;
     }
     if (std::getenv("PS2X_GPU_DEBUG"))
@@ -2924,12 +2944,112 @@ void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &
     GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     glFlush();
     {
+        static const int s_maxQueue = []
+        {
+            const char *v = std::getenv("PS2X_GPU_MAXQUEUE");
+            return (v && v[0] != '\0') ? std::clamp(std::atoi(v), 0, 8) : 2;
+        }();
+        if (s_maxQueue > 0)
+        {
+            m_frameFences.push_back(glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0));
+            while (static_cast<int>(m_frameFences.size()) > s_maxQueue)
+            {
+                GLsync oldest = m_frameFences.front();
+                m_frameFences.pop_front();
+                if (glClientWaitSync(oldest, 0, 0) == GL_TIMEOUT_EXPIRED)
+                {
+                    const auto t0 = std::chrono::steady_clock::now();
+                    glClientWaitSync(oldest, GL_SYNC_FLUSH_COMMANDS_BIT, 250000000ull); // at most 250 ms
+                    m_queueWaitMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                    ++m_queueWaits;
+                }
+                glDeleteSync(oldest);
+            }
+        }
+    }
+    {
         std::lock_guard<std::mutex> lock(g_presentMutex);
         slot.fence = fence;
         g_published = slotIndex;
     }
 
+    gpuTimingFrame();
     ++m_frames;
+}
+
+void GSGpuRendererImpl::gpuTimingFrame()
+{
+    static const bool s_on = [] { const char *v = std::getenv("PS2X_GPU_TIMING"); return v && v[0] == '1'; }();
+    if (!s_on)
+        return;
+    if (m_timeQueries[0] == 0)
+    {
+        glGenQueries(static_cast<GLsizei>(m_timeQueries.size()), m_timeQueries.data());
+        m_timeReport = std::chrono::steady_clock::now();
+    }
+    // collect every finished measurement (never wait for one)
+    for (size_t i = 0; i < m_timeQueries.size(); ++i)
+    {
+        if (!m_timePending[i])
+            continue;
+        GLint ready = 0;
+        glGetQueryObjectiv(m_timeQueries[i], GL_QUERY_RESULT_AVAILABLE, &ready);
+        if (!ready)
+            continue;
+        GLuint64 ns = 0;
+        glGetQueryObjectui64v(m_timeQueries[i], GL_QUERY_RESULT, &ns);
+        m_timePending[i] = false;
+        const double ms = static_cast<double>(ns) / 1e6;
+        m_timeSum += ms;
+        m_timeMax = std::max(m_timeMax, ms);
+        ++m_timeCount;
+        if (ms > 16.6)
+            ++m_timeOver;
+    }
+    // close this frame's measurement and open the next one, if a query object is free
+    if (m_timeActive)
+    {
+        glEndQuery(GL_TIME_ELAPSED);
+        m_timePending[m_timeNext] = true;
+        m_timeNext = (m_timeNext + 1u) % static_cast<unsigned>(m_timeQueries.size());
+        m_timeActive = false;
+    }
+    if (!m_timePending[m_timeNext])
+    {
+        glBeginQuery(GL_TIME_ELAPSED, m_timeQueries[m_timeNext]);
+        m_timeActive = true;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration<double>(now - m_timeReport).count() >= 1.0)
+    {
+        m_timeReport = now;
+        // NVIDIA's GL_NVX_gpu_memory_info: free graphics memory and how much the driver has had to move out
+        static const bool s_nvx = []
+        {
+            GLint n = 0;
+            glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+            for (GLint i = 0; i < n; ++i)
+                if (const char *e = reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS, static_cast<GLuint>(i))))
+                    if (std::strcmp(e, "GL_NVX_gpu_memory_info") == 0)
+                        return true;
+            return false;
+        }();
+        GLint freeKb = -1, evictions = -1, evictedKb = -1;
+        if (s_nvx)
+        {
+            glGetIntegerv(0x9049, &freeKb);    // GPU_MEMORY_INFO_CURRENT_AVAILABLE_VIDMEM_NVX
+            glGetIntegerv(0x904A, &evictions); // GPU_MEMORY_INFO_EVICTION_COUNT_NVX
+            glGetIntegerv(0x904B, &evictedKb); // GPU_MEMORY_INFO_EVICTED_MEMORY_NVX
+        }
+        if (m_timeCount > 0)
+            std::fprintf(stderr, "[gputime] frames=%u avg=%.2fms max=%.2fms over16.6ms=%u scale=%d ymul=%d vram_free=%dMB evictions=%d evicted=%dMB textures=%zu queue_waits=%llu queue_wait_ms=%.1f\n",
+                         m_timeCount, m_timeSum / m_timeCount, m_timeMax, m_timeOver, static_cast<int>(m_scale), m_scaleY / std::max(m_scale, 1),
+                         freeKb / 1024, evictions, evictedKb / 1024, m_textures.size(), static_cast<unsigned long long>(m_queueWaits), m_queueWaitMs);
+        m_queueWaits = 0;
+        m_queueWaitMs = 0.0;
+        m_timeSum = m_timeMax = 0.0;
+        m_timeCount = m_timeOver = 0;
+    }
 }
 
 void GSGpuRendererImpl::traceCapture()

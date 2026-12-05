@@ -25,9 +25,9 @@ Double-click `DefJamLauncher` in the game folder (or run `./DefJamLauncher`). Pi
 Whatever you pick, the picture is fitted to your screen, so a 4K screen always gets a 3840 x 2160 picture;
 the row sets how much detail goes into it. "2K" on a 4K screen is a 2K picture enlarged.
 
-The top step, "4K + smoothest", needs the most from the graphics card. On an RTX 4090 it holds full speed on
-most stages, but Grimeyville drops well below it at times. "4K + smoother edges" holds full speed there, so pick
-it for Grimeyville, or on a slower card if the game stutters.
+The top step, "4K + smoothest", needs the most from the graphics card. On an RTX 4090 it holds full speed on every
+stage tried, Grimeyville included. On a slower card, if the frame rate dips, pick a lower step: the game now slows
+a little rather than stuttering badly when the card cannot keep up.
 
 ## Controls
 
