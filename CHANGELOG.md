@@ -3,7 +3,7 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-## Unreleased
+## v0.2.4-test, 2026-12-04
 
 - New: a Cheats page in the settings panel (F1, then CHEATS): Unlock everything, Infinite health and Full
   momentum for player 1 (Blazin' always ready), and Story scene select, the game's hidden debug Story mode
