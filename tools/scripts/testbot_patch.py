@@ -15,20 +15,24 @@ from pathlib import Path
 root = Path(sys.argv[1])
 pad = root / "ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp"
 s = pad.read_text()
-# an earlier version of the test player is taken out first (this one carries the marker "testbot v13")
+# an earlier version of the test player is taken out first (this one carries the marker "testbot v16")
 import re
-if "applyTestBot(" in s and "testbot v13" not in s:
+if "applyTestBot(" in s and "testbot v16" not in s:
     start = s.index("        // PS2X_TEST_BOT=1 and claude_ctl/bot.txt")
-    end = s.index("        void applyScriptState(PadInputState &state)")
+    # up to the end of applyTestBot only (other patches put their functions after it, e.g. cheats_patch.py)
+    fn = s.index("        void applyTestBot(", start)
+    end = s.index("\n        }\n", fn) + len("\n        }\n")
+    while s[end] == "\n":
+        end += 1
     s = s[:start] + s[end:]
     s = re.sub(r"\n                    applyTestBot\(state[^\n]*\);", "", s)
-if "testbot v13" not in s:
+if "testbot v16" not in s:
     old = '''        void applyScriptState(PadInputState &state)
         {
 '''
     assert s.count(old) == 1
     s = s.replace(old, '''        // PS2X_TEST_BOT=1 and claude_ctl/bot.txt "1": a button-mashing test player on the first pad (testbot_patch.py,
-        // testbot v13). Def Jam Vendetta's pad: Square strike, X grapple (held: hard grapple), Triangle + direction
+        // testbot v16). Def Jam Vendetta's pad: Square strike, X grapple (held: hard grapple), Triangle + direction
         // throw while grappling, L1 pin or dodge, R1 block, right stick blaze.
         // PS2X_TEST_POKE=1: claude_ctl/poke.txt holds "<hex address> <b|w|f> <value>" lines, written into EE RAM at
         // every pad read while they are in the file (test tool, for finding what a memory value does)
@@ -95,6 +99,14 @@ if "testbot v13" not in s:
                 if (s_active != was)
                     std::fprintf(stderr, "[testbot] %s\\n", s_active ? "playing" : "stopped");
             }
+            {
+                // a line when a fight comes on screen and when it goes (tools/test/smoke_test.sh counts them)
+                static bool s_wasFight = false;
+                const bool fight = g_ps2xInFight.load(std::memory_order_relaxed);
+                if (s_active && fight != s_wasFight)
+                    std::fprintf(stderr, "[testbot] %s\\n", fight ? "fight on screen" : "fight over");
+                s_wasFight = s_active && fight;
+            }
             if (!s_active || !g_ps2xInFight.load(std::memory_order_relaxed))
                 return; // only while a fight is on screen: never in the menus or on the screens after a fight
             // the health bar fractions (1 = full) of the left (P1) and right (P2) side of the HUD
@@ -155,11 +167,71 @@ if "testbot v13" not in s:
                 return;
             }
             static double s_blazeUntil = 0.0;
-            const bool blazing = now < s_blazeUntil;
-            if (blazing && s_blazeUntil - now > 10.0)
+            // the game's own Blazin' state (P1 HUD block +0x21B: 1 ready, 6 starting, 2 Blazin')
+            const uint8_t blazeState = rdram ? rdram[0x2303CBu] : 0;
+            const bool blazing = blazeState == 2 || blazeState == 6;
+            static uint8_t s_lastBlaze = 0;
+            if (blazeState != s_lastBlaze)
+            {
+                std::fprintf(stderr, "[testbot] blaze state %d -> %d (momentum %.0f, opponent health %.0f cap %.0f)\\n",
+                             s_lastBlaze, blazeState, momentum, bar(0x230E88u), bar(0x230E90u));
+                s_lastBlaze = blazeState;
+            }
+            if (!blazing && now < s_blazeUntil)
             {
                 state.ry = 0x00; // the first 0.2 s: the flick that starts Blazin'
                 return;
+            }
+            if (blazing)
+            {
+                // walk up to the opponent first (positions: HUD block +0x3AC x, +0x3B4 z; P2 is 0xCD8 on). Which
+                // stick direction is "towards" depends on the camera, so learn what each direction does and pick the best
+                const float dx = bar(0x231234u) - bar(0x23055Cu), dz = bar(0x23123Cu) - bar(0x230564u);
+                const float dist = std::sqrt(dx * dx + dz * dz);
+                static const uint16_t kWalk[] = {kPadBtnRight, kPadBtnUp, kPadBtnLeft, kPadBtnDown};
+                // which way each direction moves P1 on the floor (learnt while walking: the camera turns)
+                static float s_vx[4] = {0, 0, 0, 0}, s_vz[4] = {0, 0, 0, 0};
+                static bool s_known[4] = {false, false, false, false};
+                static uint32_t s_dir = 0;
+                static double s_stepAt = 0.0;
+                static float s_fromX = 0.0f, s_fromZ = 0.0f;
+                static double s_logAt = 0.0;
+                if (now >= s_logAt)
+                {
+                    s_logAt = now + 1.0;
+                    std::fprintf(stderr, "[testbot] blazin': distance %.1f, walking %u\\n", dist, s_dir);
+                }
+                if (dist > 7.0f)
+                {
+                    const float px = bar(0x23055Cu), pz = bar(0x230564u);
+                    if (now >= s_stepAt)
+                    {
+                        if (s_stepAt > 0.0 && now - s_stepAt < 0.5)
+                        {
+                            const float mx = px - s_fromX, mz = pz - s_fromZ, m = std::sqrt(mx * mx + mz * mz);
+                            if (m > 0.5f && m < 5.0f) // (not a knock-back or a jump)
+                            {
+                                s_vx[s_dir] = mx / m;
+                                s_vz[s_dir] = mz / m;
+                                s_known[s_dir] = true;
+                            }
+                        }
+                        // the direction that points most at the opponent; one not learnt yet is tried first
+                        uint32_t best = s_dir;
+                        float bestDot = -2.0f;
+                        for (uint32_t d = 0; d < 4u; ++d)
+                        {
+                            const float dot = s_known[d] ? (s_vx[d] * dx + s_vz[d] * dz) / dist : 2.0f;
+                            if (dot > bestDot) { bestDot = dot; best = d; }
+                        }
+                        s_dir = best;
+                        s_stepAt = now + 0.25;
+                        s_fromX = px;
+                        s_fromZ = pz;
+                    }
+                    state.buttons = static_cast<uint16_t>(state.buttons & ~kWalk[s_dir]);
+                    return;
+                }
             }
             if (finisher)
             {
@@ -167,18 +239,21 @@ if "testbot v13" not in s:
                 uint16_t press = 0;
                 if (blazing)
                 {
-                    // 0.7 s: grab (X), then the Blazin' move (right stick); a lift (R1) first for a downed opponent
-                    const double u = std::fmod(now, 0.7);
-                    if (u < 0.08) press = kPadBtnR1;
-                    else if (u >= 0.15 && u < 0.23) press = kPadBtnCross;
-                    else if (u >= 0.35 && u < 0.55) state.ry = 0x00;
+                    // 1 s: grab (X), then once the grapple has caught them the Blazin' move (a right stick flick)
+                    const double u = std::fmod(now, 1.0);
+                    if (u < 0.08) press = kPadBtnCross;
+                    else if (u >= 0.5 && u < 0.7) state.ry = 0x00;
                 }
-                else if (momentum >= 99.0f)
+                else if (blazeState == 1 || momentum >= 99.0f)
                 {
-                    // start Blazin' (a short flick), then the grapples above
-                    state.ry = 0x00;
-                    s_blazeUntil = now + 0.2 + 10.0;
-                    std::fprintf(stderr, "[testbot] Blazin' (opponent in danger, momentum %.0f)\\n", momentum);
+                    // start Blazin' (a 0.2 s flick every 0.5 s; the game takes it once the full bar has set state 1),
+                    // then the walk and grapples above
+                    if (now >= s_blazeUntil + 0.3)
+                    {
+                        s_blazeUntil = now + 0.2;
+                        state.ry = 0x00;
+                        std::fprintf(stderr, "[testbot] Blazin' (opponent in danger, momentum %.0f)\\n", momentum);
+                    }
                     return;
                 }
                 else

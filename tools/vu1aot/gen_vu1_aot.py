@@ -671,7 +671,10 @@ namespace
 }
 
 } // namespace vu1aot_gen
+#include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <vector>
 extern std::atomic<uint32_t> g_ps2xVuAccBits; // ps2_vu1_core.cpp
 extern std::atomic<uint32_t> g_ps2xVuAccMask;
 extern bool g_ps2xVuRunAccurate;
@@ -853,6 +856,47 @@ struct Vu1Aot
         return done;
     }
 
+    static inline thread_local uint64_t s_kickNs = 0;
+
+    static void profile(size_t index, uint32_t entry, uint64_t ns)
+    {
+        struct Stat { uint64_t calls = 0, ns = 0, kickNs = 0; uint32_t entry = 0; };
+        static std::vector<Stat> s_stats;
+        static auto s_since = std::chrono::steady_clock::now();
+        if (s_stats.size() < static_cast<size_t>(kVu1AotProgramCount))
+            s_stats.resize(static_cast<size_t>(kVu1AotProgramCount));
+        Stat &st = s_stats[index];
+        ++st.calls;
+        st.ns += ns;
+        st.kickNs += s_kickNs;
+        st.entry = entry;
+        const auto now = std::chrono::steady_clock::now();
+        const double secs = std::chrono::duration<double>(now - s_since).count();
+        if (secs < 5.0)
+            return;
+        s_since = now;
+        std::vector<size_t> order;
+        uint64_t total = 0, totalKick = 0;
+        for (size_t i = 0; i < s_stats.size(); ++i)
+            if (s_stats[i].calls)
+            {
+                order.push_back(i);
+                total += s_stats[i].ns;
+                totalKick += s_stats[i].kickNs;
+            }
+        std::sort(order.begin(), order.end(), [](size_t a, size_t b) { return s_stats[a].ns > s_stats[b].ns; });
+        std::fprintf(stderr, "[vu1prof] all programs: %.1f ms/s, of it handing to the GS (xgkick) %.1f ms/s\n",
+                     total / 1e6 / secs, totalKick / 1e6 / secs);
+        for (size_t k = 0; k < order.size() && k < 8; ++k)
+        {
+            const Stat &t = s_stats[order[k]];
+            std::fprintf(stderr, "[vu1prof]   #%zu entry=%#x  %.0f calls/s  %.1f ms/s (xgkick %.1f)  %.1f us/call\n", order[k], t.entry,
+                         t.calls / secs, t.ns / 1e6 / secs, t.kickNs / 1e6 / secs, t.ns / 1e3 / static_cast<double>(t.calls));
+        }
+        for (Stat &t : s_stats)
+            t = Stat{};
+    }
+
     // Returns true when the program ran to its end (E bit).
     static bool run(VU1Interpreter &vu, uint8_t *code, uint32_t codeSize, uint8_t *data, uint32_t dataSize,
                     uint64_t generation, uint32_t pc, bool *ranNative)
@@ -895,6 +939,13 @@ struct Vu1Aot
         }
         *ranNative = true;
 
+        // PS2X_VU1_PROFILE=1: time per program, with the part spent handing geometry to the GS (xgkick) apart,
+        // as the top programs every 5 seconds
+        static const bool s_profile = std::getenv("PS2X_VU1_PROFILE") != nullptr;
+        const auto t0 = s_profile ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+        if (s_profile)
+            s_kickNs = 0;
+
         Vu1AotCtx x{vu, vu.m_state, data, dataSize - 1u};
         x.workingClip = vu.m_workingClip;
         const int previous = std::fegetround();
@@ -905,6 +956,9 @@ struct Vu1Aot
         vu.m_workingClip = x.workingClip;
         vu.m_cycle += x.cyc;
         vu.m_state.cycles = vu.m_cycle;
+        if (s_profile)
+            profile(static_cast<size_t>(prog - kVu1AotPrograms), prog->entry,
+                    static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()));
         static uint64_t s_runs = 0, s_bail = 0;
         ++s_runs;
         if (!done && ++s_bail <= 8)
@@ -914,7 +968,18 @@ struct Vu1Aot
     }
 };
 
-void vu1aot_gen::Vu1AotCtx::xgkick(uint32_t qwordAddress) { Vu1Aot::xgkick(vu, qwordAddress); }
+void vu1aot_gen::Vu1AotCtx::xgkick(uint32_t qwordAddress)
+{
+    static const bool s_profile = std::getenv("PS2X_VU1_PROFILE") != nullptr;
+    if (!s_profile)
+    {
+        Vu1Aot::xgkick(vu, qwordAddress);
+        return;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    Vu1Aot::xgkick(vu, qwordAddress);
+    Vu1Aot::s_kickNs += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+}
 
 // returns true when the program finished natively; *ranNative tells whether any native code ran
 bool ps2xVu1AotRun(VU1Interpreter &vu, uint8_t *code, uint32_t codeSize, uint8_t *data, uint32_t dataSize,

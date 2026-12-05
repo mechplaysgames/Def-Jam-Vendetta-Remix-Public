@@ -49,6 +49,8 @@ mc1/
 crash.log
 # Player files made by the game and the launcher - never commit
 saves_backup/
+settings_backup/
+achievements.cfg
 screenshots/
 problem_report_*.zip
 controls.cfg

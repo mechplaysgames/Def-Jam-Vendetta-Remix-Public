@@ -7,15 +7,20 @@
 // The Controls page edits the button mapping (controls.cfg, tools/input/ps2x_controls.h); changes work at once.
 // The Cheats page switches cheats on and off for this session (cheats_patch.py writes them into the game).
 // Also here, outside the panel: the FPS counter, F12 screenshots (screenshots/), pausing while the window is in the
-// background, and a backup of the memory card folders at every start (saves_backup/, the last 5 kept).
+// background, and a backup of the memory card folders at every start (saves_backup/, the last 5 kept) and of
+// launcher.cfg and controls.cfg (settings_backup/, the last 5 kept).
 #include <chrono>
 #include <cmath>
 #include <ctime>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <thread>
 #include <map>
 #include <string>
 #include <vector>
+#include <unordered_map>
+#include <cstring>
 #include "ps2x_controls.h"
 extern std::atomic<int> g_ps2xSpu2Gauss;              // iop_spu2.cpp (-1: not read yet)
 extern std::atomic<bool> g_ps2xPaused;                // EeScheduler.cpp (pause_patch.py)
@@ -29,7 +34,11 @@ void ps2xRumbleSetLevel(int level); // 0 off, 1 low, 2 medium, 3 full
 int ps2xRumbleLevel();
 extern std::atomic<int> g_ps2xVolMusic; // iop_spu2.cpp (volume_patch.py), percent
 extern std::atomic<int> g_ps2xVolSfx;
-extern std::atomic<int> g_ps2xCheats; // Pad.cpp (cheats_patch.py), a bit mask: 1 unlock all, 2 health, 4 momentum, 8 story select
+extern std::atomic<int> g_ps2xCheats; // Pad.cpp (cheats_patch.py), a bit mask: 1 unlock all, 2 health, 4 momentum, 8 story select,
+                                      // 16 training numbers, 32 player 2 health
+extern std::atomic<float> g_ps2xTraining[8]; // Pad.cpp: player 1 health, maximum, cap, momentum, then player 2's
+extern std::atomic<int> g_ps2xFight[4];      // Pad.cpp: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state
+extern std::atomic<bool> g_ps2xInFight;      // gs_gpu_renderer.cpp: the fight HUD is on screen (told apart in 16:9)
 void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now);
 
 namespace
@@ -64,7 +73,7 @@ namespace
     }
 
     enum Ps2xMenuItem { MiResume, MiDisplay, MiSharpen, MiMusicVol, MiSfxVol, MiSfx, MiResolution, MiAspect, MiHdTex, MiHdMovies, MiSmooth, MiPrompts,
-                        MiControls, MiCheats, MiRumble, MiFps, MiFocusPause, MiSkipIntro, MiRestart, MiQuit, MiCount };
+                        MiControls, MiCheats, MiAchievements, MiRumble, MiFps, MiFocusPause, MiSkipIntro, MiRestart, MiQuit, MiCount };
 
     struct Ps2xMenuValues
     {
@@ -118,10 +127,12 @@ namespace
     const Ps2xCheat kPs2xCheats[] = {
         {1, "UNLOCK EVERYTHING", "Every fighter, stage and gallery picture for the profile in use. A profile saved while it is on keeps them."},
         {2, "INFINITE HEALTH", "Player 1 (the left fighter) never runs out of health."},
+        {32, "PLAYER 2 INFINITE HEALTH", "The fighter on the right never runs out of health: practise combos and finishers on them."},
         {4, "FULL MOMENTUM", "Player 1's momentum bar stays full, so Blazin' is always ready (right stick)."},
+        {16, "TRAINING NUMBERS", "Shows both fighters' health, the cap it recovers to, and momentum at the top of the screen."},
         {8, "STORY SCENE SELECT", "The game's hidden debug Story mode: enter Story to pick the scene, money and language."},
     };
-    constexpr int kPs2xCheatCount = 4, kPs2xCheatRows = kPs2xCheatCount + 1;
+    constexpr int kPs2xCheatCount = 6, kPs2xCheatRows = kPs2xCheatCount + 1;
     constexpr int kPs2xCtlReset = ps2x_controls::ButtonCount, kPs2xCtlBack = ps2x_controls::ButtonCount + 1,
                   kPs2xCtlRows = ps2x_controls::ButtonCount + 2;
 
@@ -231,6 +242,73 @@ namespace
         }
     }
 
+    // The same for the settings: launcher.cfg and controls.cfg to settings_backup/<date and time>/ at every start
+    // when either differs from the newest copy, the last 5 kept. Apart from the saves so that changing settings often
+    // cannot push older save backups out.
+    void ps2xMenuBackupSettings()
+    {
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        static const char *kFiles[] = {"launcher.cfg", "controls.cfg", "achievements.cfg"};
+        const auto read = [](const fs::path &p, std::string &out)
+        {
+            std::ifstream in(p, std::ios::binary);
+            if (!in)
+                return false;
+            out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+            return true;
+        };
+        bool any = false;
+        for (const char *f : kFiles)
+            any = any || fs::is_regular_file(f, ec);
+        if (!any)
+            return;
+        const fs::path root = "settings_backup";
+        std::vector<fs::path> old;
+        for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec))
+            if (it->is_directory(ec))
+                old.push_back(it->path());
+        std::sort(old.begin(), old.end());
+        if (!old.empty())
+        {
+            bool same = true;
+            for (const char *f : kFiles)
+            {
+                std::string a, b;
+                const bool ha = read(f, a), hb = read(old.back() / f, b);
+                same = same && ha == hb && a == b;
+            }
+            if (same)
+                return;
+        }
+        char stamp[32];
+        const std::time_t now = std::time(nullptr);
+        std::tm tmNow{};
+#if defined(_WIN32)
+        localtime_s(&tmNow, &now);
+#else
+        localtime_r(&now, &tmNow);
+#endif
+        std::strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H-%M-%S", &tmNow);
+        const fs::path dest = root / stamp;
+        fs::create_directories(dest, ec);
+        for (const char *f : kFiles)
+            if (fs::is_regular_file(f, ec))
+                fs::copy_file(f, dest / f, fs::copy_options::overwrite_existing, ec);
+        if (ec)
+        {
+            std::fprintf(stderr, "[settings] backup to %s failed: %s\n", dest.string().c_str(), ec.message().c_str());
+            return;
+        }
+        std::fprintf(stderr, "[settings] settings and achievements backed up to %s\n", dest.string().c_str());
+        old.push_back(dest);
+        while (old.size() > 5)
+        {
+            fs::remove_all(old.front(), ec);
+            old.erase(old.begin());
+        }
+    }
+
     void ps2xMenuLoad()
     {
         Ps2xMenuState &m = g_ps2xMenu;
@@ -271,6 +349,7 @@ namespace
         m.focusPause = !ps2xMenuEnvOff("PS2X_FOCUS_PAUSE");
         m.skipIntro = !ps2xMenuEnvOff("PS2X_SKIP_INTRO") && std::getenv("PS2X_SKIP_INTRO") != nullptr;
         ps2xMenuBackupSaves();
+        ps2xMenuBackupSettings();
         m.started = m.now;
         if (const char *t = std::getenv("PS2X_MENU_TEST"))
         {
@@ -445,12 +524,331 @@ bool ps2xMenuBlocksInput() { return g_ps2xMenuBlock.load(std::memory_order_relax
 bool ps2xMenuQuitRequested() { return g_ps2xMenu.quit; }
 
 // Main thread, once per displayed frame, before drawing.
+// ---- achievements ---------------------------------------------------------------------------------------------
+// Judged from the fight numbers Pad.cpp publishes every frame: g_ps2xTraining (player 1 health, maximum, cap,
+// momentum, then player 2's) and g_ps2xFight (both fighters, the match type, player 1's Blazin' state), from player
+// 1's side. A fight starts when both fighters have health and a recovery cap; it is won when player 2's health and
+// cap are both 0 (knocked out or pinned) and lost when player 1's are. A fight with the health or momentum cheats on
+// does not count. Kept in achievements.cfg ("wins=N", "<id>=<unix time unlocked>"); automated test runs
+// (PS2X_MC_ROOT or PS2X_MENU_TEST set) keep them in memory only.
+namespace
+{
+    struct Ps2xAchievement
+    {
+        const char *id, *name, *desc;
+        int lo, hi; // the fighter IDs it is about (player 2 for the Story wins, player 1 for Blazin'), -1 for none
+    };
+    // fighter IDs: the game's fighter table at 0x27E100 (a few fighters have more than one entry, for outfits)
+    const Ps2xAchievement kPs2xAchievements[] = {
+        {"story_dmob", "D-MOB'S DOWN", "Beat D-Mob in Story mode.", 35, 36},
+        {"story_pockets", "PICKED POCKETS", "Beat Pockets in Story mode.", 28, 28},
+        {"story_snowman", "MELTED", "Beat Snowman in Story mode.", 29, 29},
+        {"story_house", "HOUSE CLEANED", "Beat House in Story mode.", 30, 30},
+        {"story_methodman", "METHOD BROKEN", "Beat Method Man in Story mode.", 37, 37},
+        {"story_redman", "RED ALERT", "Beat Redman in Story mode.", 38, 38},
+        {"story_nore", "N.O.R.E. NO MORE", "Beat N.O.R.E. in Story mode.", 39, 39},
+        {"story_ludacris", "LUDICROUS", "Beat Ludacris in Story mode.", 40, 41},
+        {"story_dmx", "DOG DAYS", "Beat DMX in Story mode.", 42, 42},
+        {"story_keithmurray", "MURRAY'S MOMENT", "Beat Keith Murray in Story mode.", 43, 43},
+        {"story_wc", "WEST COAST DOWN", "Beat WC in Story mode.", 44, 44},
+        {"story_capone", "CAPONE CAUGHT", "Beat Capone in Story mode.", 45, 45},
+        {"story_ghostface", "GHOST BUSTED", "Beat Ghostface Killah in Story mode.", 46, 46},
+        {"story_scarface", "FACE OFF", "Beat Scarface in Story mode.", 47, 47},
+        {"story_funkflex", "FLEX OFF", "Beat Funkmaster Flex in Story mode.", 48, 48},
+        {"story_joebudden", "BUDDEN BURIED", "Beat Joe Budden in Story mode.", 49, 49},
+        {"blazin_briggs", "BRIGGS IS BLAZIN'", "Land a Blazin' move as Briggs.", 0, 2},
+        {"blazin_tank", "TANK IS BLAZIN'", "Land a Blazin' move as Tank.", 3, 5},
+        {"blazin_proof", "PROOF IS BLAZIN'", "Land a Blazin' move as Proof.", 6, 8},
+        {"blazin_spider", "SPIDER IS BLAZIN'", "Land a Blazin' move as Spider.", 9, 11},
+        {"danger_win", "NEVER SAY DIE", "Win a fight while you're in danger.", -1, -1},
+    };
+    constexpr int kPs2xAchievementCount = static_cast<int>(sizeof(kPs2xAchievements) / sizeof(kPs2xAchievements[0]));
+
+    struct Ps2xAchState
+    {
+        bool loaded = false;
+        std::unordered_map<std::string, long long> unlocked; // id -> unix time
+        int wins = 0;
+        // the fight being watched
+        bool inFight = false;
+        double fightSecs = 0.0, lastT = -1.0, outOfFight = 0.0;
+        bool cheated = false;
+        // Blazin' (player 1): the state seen last frame, and player 2's health over the last 2 s (a sample every 0.25 s)
+        int blaze = 0;
+        float lastMomentum = 0.0f;
+        float p2Hist[8] = {};
+        int p2HistN = 0;
+        double p2SampleAt = 0.0;
+        bool blazeScored = false;
+        // pop-ups still to show
+        std::vector<int> toasts;
+        double toastUntil = 0.0;
+        // the F1 panel's ACHIEVEMENTS page
+        bool page = false;
+    };
+    Ps2xAchState g_ps2xAch;
+
+    bool ps2xAchTestRun()
+    {
+        return std::getenv("PS2X_MC_ROOT") != nullptr || std::getenv("PS2X_MENU_TEST") != nullptr;
+    }
+
+    void ps2xAchLoad()
+    {
+        Ps2xAchState &a = g_ps2xAch;
+        a.loaded = true;
+        std::ifstream in("achievements.cfg");
+        std::string line;
+        while (std::getline(in, line))
+        {
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos)
+                continue;
+            const std::string key = line.substr(0, eq);
+            const long long value = std::atoll(line.c_str() + eq + 1);
+            if (key == "wins")
+                a.wins = static_cast<int>(value);
+            else
+                for (const Ps2xAchievement &ach : kPs2xAchievements)
+                    if (key == ach.id)
+                        a.unlocked[key] = value;
+        }
+    }
+
+    void ps2xAchSave()
+    {
+        const Ps2xAchState &a = g_ps2xAch;
+        if (ps2xAchTestRun())
+            return;
+        std::ofstream out("achievements.cfg.tmp", std::ios::trunc);
+        if (!out)
+            return;
+        out << "wins=" << a.wins << "\n";
+        for (const Ps2xAchievement &ach : kPs2xAchievements)
+        {
+            const auto it = a.unlocked.find(ach.id);
+            if (it != a.unlocked.end())
+                out << ach.id << "=" << it->second << "\n";
+        }
+        out.close();
+        std::error_code ec;
+        std::filesystem::rename("achievements.cfg.tmp", "achievements.cfg", ec);
+    }
+
+    void ps2xAchUnlock(const char *id)
+    {
+        Ps2xAchState &a = g_ps2xAch;
+        if (a.unlocked.count(id))
+            return;
+        a.unlocked[id] = static_cast<long long>(std::time(nullptr));
+        for (int i = 0; i < kPs2xAchievementCount; ++i)
+            if (std::strcmp(kPs2xAchievements[i].id, id) == 0)
+            {
+                a.toasts.push_back(i);
+                std::fprintf(stderr, "[achievements] unlocked: %s\n", kPs2xAchievements[i].name);
+            }
+        ps2xAchSave();
+    }
+
+    // the achievement whose ID begins with `prefix` and covers fighter `id`, or nullptr
+    const char *ps2xAchFor(const char *prefix, int id)
+    {
+        for (const Ps2xAchievement &ach : kPs2xAchievements)
+            if (std::strncmp(ach.id, prefix, std::strlen(prefix)) == 0 && id >= ach.lo && id <= ach.hi)
+                return ach.id;
+        return nullptr;
+    }
+
+    // Player 1's Blazin' (state 2 while "BLAZIN'!!" shows). Running out unused ends it with the bar at 60; a Blazin'
+    // move uses the whole bar and either knocks out an opponent who is in danger or does massive damage. So a move
+    // counts when Blazin' ends with the bar well under 60, or when player 2 is knocked out or loses over a third of
+    // their health within 2 s while Blazin' is on.
+    void ps2xAchBlazin(Ps2xAchState &a, const float *v, double t, bool cheats)
+    {
+        const int state = g_ps2xFight[3].load(std::memory_order_relaxed);
+        const int fighter = g_ps2xFight[0].load(std::memory_order_relaxed);
+        const bool on = state == 2;
+        if (on && a.blaze != 2)
+        {
+            a.blazeScored = false;
+            a.p2HistN = 0;
+            a.p2SampleAt = 0.0;
+        }
+        bool landed = false;
+        const char *why = "";
+        if (on)
+        {
+            if (t >= a.p2SampleAt)
+            {
+                a.p2SampleAt = t + 0.25;
+                for (int i = 7; i > 0; --i)
+                    a.p2Hist[i] = a.p2Hist[i - 1];
+                a.p2Hist[0] = v[4];
+                a.p2HistN = std::min(a.p2HistN + 1, 8);
+            }
+            float high = v[4];
+            for (int i = 0; i < a.p2HistN; ++i)
+                high = std::max(high, a.p2Hist[i]);
+            if (v[4] <= 0.5f && v[6] <= 0.5f)
+                landed = true, why = "opponent knocked out";
+            else if (v[5] > 0.0f && high - v[4] > v[5] / 3.0f)
+                landed = true, why = "massive damage";
+        }
+        else if (a.blaze == 2)
+        {
+            std::fprintf(stderr, "[achievements] Blazin' ended (momentum %.0f, fighter %d)\n", a.lastMomentum, fighter);
+            if (a.lastMomentum < 45.0f || v[3] < 45.0f)
+                landed = true, why = "bar used up";
+        }
+        if (landed && !a.blazeScored)
+        {
+            a.blazeScored = true;
+            std::fprintf(stderr, "[achievements] Blazin' move (%s, fighter %d%s)\n", why, fighter, cheats ? ", cheats on: not counted" : "");
+            if (!cheats)
+                if (const char *id = ps2xAchFor("blazin_", fighter))
+                    ps2xAchUnlock(id);
+        }
+        a.blaze = state;
+        a.lastMomentum = v[3];
+    }
+
+    // once a frame, from ps2xMenuUpdate; `paused` while the panel is open or the game is paused in the background
+    void ps2xAchUpdate(double t, bool paused)
+    {
+        Ps2xAchState &a = g_ps2xAch;
+        if (!a.loaded)
+            ps2xAchLoad();
+        const double dt = a.lastT < 0.0 ? 0.0 : std::min(0.25, t - a.lastT);
+        a.lastT = t;
+        float v[8];
+        for (int i = 0; i < 8; ++i)
+            v[i] = g_ps2xTraining[i].load(std::memory_order_relaxed);
+        const bool valid = v[1] >= 50.0f && v[1] <= 1000.0f && v[5] >= 50.0f && v[5] <= 1000.0f;
+        static const bool s_wide = [] { const char *w = std::getenv("PS2X_WIDESCREEN"); return w && w[0] == '1'; }();
+        const bool hud = !s_wide || g_ps2xInFight.load(std::memory_order_relaxed);
+        const int cheats = g_ps2xCheats.load(std::memory_order_relaxed);
+        const bool fightCheats = (cheats & (2 | 4 | 32)) != 0;
+
+        if (!a.inFight)
+        {
+            if (valid && hud && v[0] > 0.5f && v[2] > 0.5f && v[4] > 0.5f && v[6] > 0.5f)
+            {
+                a.inFight = true;
+                a.fightSecs = 0.0;
+                a.outOfFight = 0.0;
+                a.cheated = fightCheats;
+                a.blaze = 0;
+                a.blazeScored = false;
+            }
+            return;
+        }
+        if (!valid)
+        {
+            a.inFight = false; // left the fight (quit, restart)
+            return;
+        }
+        if (!hud)
+        {
+            // widescreen tells the fight HUD apart: away from it for long means the fight was left
+            a.outOfFight += dt;
+            if (a.outOfFight > 5.0)
+                a.inFight = false;
+            return;
+        }
+        a.outOfFight = 0.0;
+        if (!paused)
+            a.fightSecs += dt;
+        a.cheated = a.cheated || fightCheats;
+        ps2xAchBlazin(a, v, t, a.cheated);
+
+        const bool p2Out = v[4] <= 0.5f && v[6] <= 0.5f;
+        const bool p1Out = v[0] <= 0.5f && v[2] <= 0.5f;
+        if (!p2Out && !p1Out)
+            return;
+        a.inFight = false;
+        const int p1 = g_ps2xFight[0].load(std::memory_order_relaxed), p2 = g_ps2xFight[1].load(std::memory_order_relaxed);
+        const bool story = g_ps2xFight[2].load(std::memory_order_relaxed) == 2;
+        const bool danger = v[0] <= 0.5f && v[2] > 0.5f; // player 1's health gone, the cap not: in danger
+        std::fprintf(stderr, "[achievements] fight %s after %.0f s (%s, fighters %d vs %d%s%s)\n", p2Out && !p1Out ? "won" : "lost",
+                     a.fightSecs, story ? "Story" : "not Story", p1, p2, danger ? ", in danger" : "", a.cheated ? ", cheats on: not counted" : "");
+        if (!p2Out || p1Out || a.cheated)
+            return;
+        ++a.wins;
+        if (danger)
+            ps2xAchUnlock("danger_win");
+        if (story)
+            if (const char *id = ps2xAchFor("story_", p2))
+                ps2xAchUnlock(id);
+        ps2xAchSave();
+    }
+
+    // a pop-up at the top for each new achievement, 5 seconds each
+    void ps2xAchDrawToast(float sw, float u, double t)
+    {
+        Ps2xAchState &a = g_ps2xAch;
+        if (a.toasts.empty())
+            return;
+        if (a.toastUntil <= 0.0)
+            a.toastUntil = t + 5.0;
+        if (t >= a.toastUntil)
+        {
+            a.toasts.erase(a.toasts.begin());
+            a.toastUntil = 0.0;
+            return;
+        }
+        const Ps2xAchievement &ach = kPs2xAchievements[a.toasts.front()];
+        const float s1 = 22.0f * u, s2 = 34.0f * u, s3 = 20.0f * u;
+        const float w = std::max({ps2xMenuTextWidth("ACHIEVEMENT UNLOCKED", s1), ps2xMenuTextWidth(ach.name, s2), ps2xMenuTextWidth(ach.desc, s3)}) + 60.0f * u;
+        const float h = s1 + s2 + s3 + 46.0f * u;
+        const float x = (sw - w) * 0.5f, y = 70.0f * u;
+        const float fade = static_cast<float>(std::min(1.0, std::min(t - (a.toastUntil - 5.0), a.toastUntil - t) / 0.3));
+        const unsigned char alpha = static_cast<unsigned char>(235.0f * std::clamp(fade, 0.0f, 1.0f));
+        DrawRectangleRounded(Rectangle{x, y, w, h}, 0.18f, 8, Color{16, 14, 10, alpha});
+        DrawRectangleRoundedLines(Rectangle{x, y, w, h}, 0.18f, 8, Color{240, 200, 60, alpha});
+        ps2xMenuText("ACHIEVEMENT UNLOCKED", (sw - ps2xMenuTextWidth("ACHIEVEMENT UNLOCKED", s1)) * 0.5f, y + 12.0f * u, s1, Color{240, 200, 60, alpha});
+        ps2xMenuText(ach.name, (sw - ps2xMenuTextWidth(ach.name, s2)) * 0.5f, y + 18.0f * u + s1, s2, Color{255, 255, 255, alpha});
+        ps2xMenuText(ach.desc, (sw - ps2xMenuTextWidth(ach.desc, s3)) * 0.5f, y + 26.0f * u + s1 + s2, s3, Color{220, 220, 225, alpha});
+    }
+
+    void ps2xAchDrawPage(float sw, float sh, float uPanel)
+    {
+        const float u = std::min(uPanel, sw / 1820.0f); // the two columns fit small windows too
+        const Ps2xAchState &a = g_ps2xAch;
+        // two columns
+        const int perCol = (kPs2xAchievementCount + 1) / 2;
+        const float colW = 860.0f * u, gap = 30.0f * u, rowH = 56.0f * u;
+        const float x0 = (sw - (2.0f * colW + gap)) * 0.5f;
+        const float top = (sh - (perCol * rowH + 190.0f * u)) * 0.5f;
+        const char *title = "ACHIEVEMENTS";
+        ps2xMenuText(title, (sw - ps2xMenuTextWidth(title, 64.0f * u)) * 0.5f, top, 64.0f * u, Color{240, 200, 60, 255});
+        char sub[96];
+        std::snprintf(sub, sizeof(sub), "%d of %d unlocked     fights won: %d", static_cast<int>(a.unlocked.size()), kPs2xAchievementCount, a.wins);
+        ps2xMenuText(sub, (sw - ps2xMenuTextWidth(sub, 24.0f * u)) * 0.5f, top + 74.0f * u, 24.0f * u, Color{215, 215, 220, 255});
+        const float y0 = top + 116.0f * u;
+        for (int i = 0; i < kPs2xAchievementCount; ++i)
+        {
+            const Ps2xAchievement &ach = kPs2xAchievements[i];
+            const bool got = a.unlocked.count(ach.id) != 0;
+            const float x = x0 + (i / perCol) * (colW + gap), y = y0 + (i % perCol) * rowH;
+            ps2xMenuSlab(x, y, colW, rowH - 8.0f * u, 12.0f * u, got ? Color{60, 48, 14, 230} : Color{30, 30, 34, 215}, Color{12, 12, 14, 230});
+            ps2xMenuText(ach.name, x + 24.0f * u, y + 5.0f * u, 24.0f * u, got ? Color{255, 225, 120, 255} : Color{170, 170, 175, 255});
+            ps2xMenuText(ach.desc, x + 24.0f * u, y + 29.0f * u, 16.0f * u, got ? Color{235, 230, 215, 255} : Color{150, 150, 155, 255});
+            const char *state = got ? "UNLOCKED" : "LOCKED";
+            ps2xMenuText(state, x + colW - 26.0f * u - ps2xMenuTextWidth(state, 20.0f * u), y + 14.0f * u, 20.0f * u,
+                         got ? Color{120, 230, 120, 255} : Color{130, 130, 135, 255});
+        }
+        const char *help = "Counted from player 1's side; fights with the health or momentum cheats on do not count.     Circle / Backspace: back";
+        ps2xMenuText(help, (sw - ps2xMenuTextWidth(help, 19.0f * u)) * 0.5f, y0 + perCol * rowH + 10.0f * u, 19.0f * u, Color{230, 220, 190, 220});
+    }
+}
+
 void ps2xMenuUpdate()
 {
     Ps2xMenuState &m = g_ps2xMenu;
     if (!m.loaded)
         ps2xMenuLoad();
     const double t = GetTime();
+    ps2xAchUpdate(t, m.open || m.focusPaused);
 
     uint16_t pad = 0;
     float lx = 0.f, ly = 0.f, rx = 0.f, ry = 0.f;
@@ -483,6 +881,7 @@ void ps2xMenuUpdate()
         m.confirm = false;
         m.controls = false;
         m.cheats = false;
+        g_ps2xAch.page = false;
         m.waiting = false;
         if (m.open)
             ps2xRumbleSet(0, 0, nullptr, t); // the game is paused and will not stop the motors itself
@@ -554,6 +953,12 @@ void ps2xMenuUpdate()
         }
         std::memcpy(m.lastRaw, raw, sizeof(raw));
     }
+    else if (m.open && g_ps2xAch.page)
+    {
+        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_C) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) ||
+            IsKeyPressed(KEY_X) || (pressed & 0x6000u) || testKey == 'b' || testKey == 'a')
+            g_ps2xAch.page = false;
+    }
     else if (m.open && m.cheats)
     {
         int move = 0;
@@ -590,7 +995,12 @@ void ps2xMenuUpdate()
             m.selected = (m.selected + move + MiCount) % MiCount;
             m.confirm = false;
         }
-        const bool action = m.selected == MiResume || m.selected == MiRestart || m.selected == MiQuit || m.selected == MiControls || m.selected == MiCheats;
+        const bool action = m.selected == MiResume || m.selected == MiRestart || m.selected == MiQuit || m.selected == MiControls || m.selected == MiCheats || m.selected == MiAchievements;
+        if (accept && m.selected == MiAchievements)
+        {
+            g_ps2xAch.page = true;
+            accept = false;
+        }
         if (accept && m.selected == MiCheats)
         {
             m.cheats = true;
@@ -855,6 +1265,34 @@ namespace
             const Color c = m.fpsShown >= 58 ? Color{120, 230, 120, 255} : (m.fpsShown >= 45 ? Color{240, 210, 90, 255} : Color{255, 110, 100, 255});
             ps2xMenuText(text, 22.0f * u, 18.0f * u, size, c);
         }
+        // Cheats page, TRAINING NUMBERS: both fighters' health / maximum, the cap health recovers to, and momentum,
+        // while a fight is on (in 4:3, where the fight HUD is not told apart, whenever the numbers look like a fighter's)
+        if ((g_ps2xCheats.load(std::memory_order_relaxed) & 16) && !m.open)
+        {
+            float v[8];
+            for (int i = 0; i < 8; ++i)
+                v[i] = g_ps2xTraining[i].load(std::memory_order_relaxed);
+            static const bool s_wide = [] { const char *w = std::getenv("PS2X_WIDESCREEN"); return w && w[0] == '1'; }();
+            const bool fighters = v[1] >= 50.0f && v[1] <= 1000.0f && v[5] >= 50.0f && v[5] <= 1000.0f;
+            if (fighters && (!s_wide || g_ps2xInFight.load(std::memory_order_relaxed)))
+            {
+                char left[96], right[96];
+                std::snprintf(left, sizeof(left), "P1  %d / %d   cap %d   momentum %d", static_cast<int>(v[0] + 0.5f), static_cast<int>(v[1] + 0.5f),
+                              static_cast<int>(v[2] + 0.5f), static_cast<int>(v[3] + 0.5f));
+                std::snprintf(right, sizeof(right), "P2  %d / %d   cap %d   momentum %d", static_cast<int>(v[4] + 0.5f), static_cast<int>(v[5] + 0.5f),
+                              static_cast<int>(v[6] + 0.5f), static_cast<int>(v[7] + 0.5f));
+                const float size = 22.0f * u, pad = 10.0f * u;
+                const float wl = ps2xMenuTextWidth(left, size), wr = ps2xMenuTextWidth(right, size);
+                const float y = 12.0f * u + (m.fps ? size + 22.0f * u : 0.0f);
+                DrawRectangle(static_cast<int>(12.0f * u), static_cast<int>(y), static_cast<int>(wl + 2.0f * pad), static_cast<int>(size + 1.2f * pad), Color{0, 0, 0, 150});
+                ps2xMenuText(left, 12.0f * u + pad, y + 0.6f * pad, size, v[0] <= 0.5f ? Color{255, 110, 100, 255} : Color{235, 235, 240, 255});
+                const float xr = sw - 12.0f * u - wr - 2.0f * pad;
+                DrawRectangle(static_cast<int>(xr), static_cast<int>(y), static_cast<int>(wr + 2.0f * pad), static_cast<int>(size + 1.2f * pad), Color{0, 0, 0, 150});
+                ps2xMenuText(right, xr + pad, y + 0.6f * pad, size, v[4] <= 0.5f ? Color{255, 110, 100, 255} : Color{235, 235, 240, 255});
+            }
+        }
+        if (!m.open)
+            ps2xAchDrawToast(sw, u, t);
         if (m.focusPaused && !m.open)
         {
             // seen when the window is visible but another one has the focus (a second screen, a window on top)
@@ -907,6 +1345,11 @@ void ps2xMenuDraw()
         ps2xMenuDrawCheats(sw, sh, u, t);
         return;
     }
+    if (g_ps2xAch.page)
+    {
+        ps2xAchDrawPage(sw, sh, u);
+        return;
+    }
     // rows shrink to fit: the panel is drawn for a 1920 x 1080 screen scaled by u
     const float k = std::min(1.0f, (1080.0f - 210.0f) / (MiCount * 62.0f));
     const float rowW = 980.0f * u, rowH = 62.0f * u * k, rowX = (sw - rowW) * 0.5f;
@@ -946,11 +1389,20 @@ void ps2xMenuDraw()
         case MiHdMovies: label = "HI-RES MOVIES"; star = m.now.moviehd != m.started.moviehd; std::snprintf(value, sizeof(value), "%s", m.now.moviehd ? "On" : "Off (original)"); break;
         case MiSmooth: label = "60 FPS MOVIES"; star = m.now.movie60 != m.started.movie60; std::snprintf(value, sizeof(value), "%s", m.now.movie60 ? "On" : "Off (30 fps)"); break;
         case MiControls: label = "CONTROLS  >"; break;
+        case MiAchievements:
+        {
+            static char s_achLabel[48];
+            std::snprintf(s_achLabel, sizeof(s_achLabel), "ACHIEVEMENTS  >     (%d of %d)", static_cast<int>(g_ps2xAch.unlocked.size()), kPs2xAchievementCount);
+            label = s_achLabel;
+            break;
+        }
         case MiCheats:
         {
             static char s_cheatLabel[48];
             const int c = g_ps2xCheats.load(std::memory_order_relaxed);
-            const int n = (c & 1) + ((c >> 1) & 1) + ((c >> 2) & 1) + ((c >> 3) & 1);
+            int n = 0;
+            for (const Ps2xCheat &ch : kPs2xCheats)
+                n += (c & ch.bit) ? 1 : 0;
             if (n > 0)
                 std::snprintf(s_cheatLabel, sizeof(s_cheatLabel), "CHEATS  >     (%d on)", n);
             else

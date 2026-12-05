@@ -92,6 +92,14 @@ a switch for each.
 - Resolution steps, widescreen and 4:3, fullscreen and windowed.
 - Sound: music, effects, crowd, movie audio.
 
+### Quick automatic check
+
+`bash tools/test/smoke_test.sh` (in a normal terminal, about 4 minutes) starts the game on a fresh test memory
+card, never your saves, goes to a Battle fight by itself, lets a test player fight for two minutes and prints
+PASS or FAIL: whether the game ran without crashing, a fight came on screen, and the frame rate held. The report,
+the log and a screenshot of each step are in `claude_ctl/smoke/<date and time>/`. Leave the PC alone while it
+runs. `SCALE=10` tests another resolution step and `FIGHT=180` a longer fight.
+
 ## Windows
 
 The Windows build is a separate download, `defjam-vendetta-windows-x86_64.zip`. Its own instructions are in

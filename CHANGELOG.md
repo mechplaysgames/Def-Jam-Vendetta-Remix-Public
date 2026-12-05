@@ -3,6 +3,23 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
+## Unreleased
+
+- New: achievements. 21 to earn: beat each of 16 Story opponents (from D-Mob up to the bosses), land a Blazin'
+  move as each of Briggs, Tank, Proof and Spider, and win a fight while you're in danger. A gold pop-up shows
+  each one, and ACHIEVEMENTS in the settings panel (F1) lists them with your wins. Kept in `achievements.cfg`,
+  backed up with your settings
+- Faster: VU1 handing geometry to the GS no longer clears a 64 KB buffer and copies byte by byte every time
+  (about 22,000 times a second in a Face Club fight). That is about 15% less VU1 work on the game thread there,
+  more headroom against the game slowing down in busy fights (`PS2X_XGKICK_SLOW=1` brings back the old way)
+- New: `tools/test/smoke_test.sh`, a 4-minute automatic check (a fight on a test memory card, PASS or FAIL)
+  run before each release
+- New cheats: **Player 2 infinite health** for practice, and **Training numbers**, which show both fighters'
+  health, the cap it recovers to and momentum at the top of the screen during a fight
+- New: `launcher.cfg` and `controls.cfg` are copied to `settings_backup/` at every start when they have changed
+  (the last 5 copies are kept), like the memory cards in `saves_backup/`
+- Test runs started by the development runner always use a test memory card, never your saves
+
 ## v0.2.5-test, 2026-12-05
 
 - Fixed: Grimeyville on the top resolution step ("4K + smoothest") no longer falls to a few frames per second for

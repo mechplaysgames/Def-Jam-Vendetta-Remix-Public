@@ -151,6 +151,24 @@ fight) and 18 GB of video memory free (`GL_NVX_gpu_memory_info`), so neither a s
 at 12x: 39 of 41 five-second readings at 59+, lowest 58.0. 4K screenshots side by side showed no difference in
 edges.
 
+### XGKICK without the 64 KB clear (`xgkickfast_patch.py`)
+
+The smoke test (`tools/test/smoke_test.sh`) showed a Face Club fight with the test player fighting run at 47-56 guest
+vsyncs a second at 4x while the picture stayed at 60, with up to 288 audio underruns; "vu1 time" rose to 60-65% as
+the game slowed. Every VU1 program ran natively (native programs/s = calls/s). `PS2X_VU1_PROFILE=1` (in the
+translated VU1 code, `gen_vu1_aot.py`) prints the time per program every 5 seconds with the XGKICK part apart: two
+programs (entry 0x58 and 0x60, about 11,000 calls a second each) took about 450 ms/s, 275 ms/s of it in XGKICK, and of
+that about 185 ms/s was the GS packet itself ("xgkick(GS packet) time" in the perf log). The rest was
+`startXgkick`'s `m_xgkick = {}`, which cleared the 64 KB packet buffer every time, and a byte-at-a-time copy with a
+modulo per byte. Now only the small fields are reset and a qword that does not wrap is copied with one memcpy.
+
+Same build, same Face Club fight with the test player, field display on: "vu1 time" 43.7% the old way
+(`PS2X_XGKICK_SLOW=1`) and 38.3% with the change (45.8% and 37.6% without field display). None of those four runs
+slowed down, and a smoke test run afterwards passed (lowest 57.1 vsyncs a second, 2 underruns), so the earlier
+slowdown may also have come from something else running on the PC at the time; the change is kept for the headroom.
+v0.2.3 and the current build without the test player (the CPU against an idle Briggs) were the same: 40% VU1, 60
+vsyncs a second.
+
 ### Frame queue limit (`PS2X_GPU_MAXQUEUE`)
 
 After each present the GS thread waits if the card is more than 2 frames behind (`PS2X_GPU_MAXQUEUE`, 0 = off),

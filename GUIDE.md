@@ -95,9 +95,31 @@ Pause in the background, Skip intro movies and Check for updates.
   game keeps them if it saves your profile while this is on. (The launcher's Extras page has the same switch,
   to have it on from the start.)
 - **Infinite health:** player 1, the fighter on the left, never runs out of health.
+- **Player 2 infinite health:** the fighter on the right never runs out either, for practising combos and
+  finishers on them.
 - **Full momentum:** player 1's momentum bar stays full, so Blazin' is always ready (flick the right stick).
+- **Training numbers:** both fighters' health (and the most it can be), the cap it recovers to, and momentum
+  (0 to 100), shown at the top of the screen during a fight. Health comes back over time, but only up to the
+  cap, and the cap only goes down; a fighter whose health is empty is in danger.
 - **Story scene select:** the game's hidden debug Story mode. Switch it on, then choose Story: a screen lets
   you pick the story scene, your money and the language.
+
+### Achievements
+
+21 achievements, counted from player 1's side. A gold pop-up appears when you unlock one, and **ACHIEVEMENTS** in
+the settings panel lists them all with the number of fights you have won:
+
+| Achievement | How |
+|---|---|
+| D-Mob's Down, Picked Pockets, Melted, House Cleaned | Beat D-Mob, Pockets, Snowman and House in Story mode |
+| Method Broken, Red Alert, N.O.R.E. No More, Ludicrous | Beat Method Man, Redman, N.O.R.E. and Ludacris in Story mode |
+| Dog Days, Murray's Moment, West Coast Down, Capone Caught | Beat DMX, Keith Murray, WC and Capone in Story mode |
+| Ghost Busted, Face Off, Flex Off, Budden Buried | Beat Ghostface Killah, Scarface, Funkmaster Flex and Joe Budden in Story mode |
+| Briggs / Tank / Proof / Spider Is Blazin' | Land a Blazin' move as that fighter (any mode): fill the bar, flick the right stick, then grab and flick it again |
+| Never Say Die | Win a fight while you're in danger (your health bar is empty) |
+
+Fights with Infinite health, Player 2 infinite health or Full momentum on do not count. They are kept in
+`achievements.cfg` in the game folder and backed up with your settings in `settings_backup/`.
 
 ### Updates
 
@@ -187,6 +209,8 @@ The game saves by itself to a memory card kept in the folder `disc/mc0/`, the sa
 - Every time the game starts it copies `disc/mc0/` to `saves_backup/<date and time>/` (only when something has
   changed since the last copy) and keeps the last 5. To go back to one, close the game and copy its `mc0` folder
   over `disc/mc0/`.
+- Your settings get the same: `launcher.cfg`, `controls.cfg` and `achievements.cfg` are copied to `settings_backup/<date and time>/`
+  when they have changed, the last 5 kept. To go back, copy the two files from one of them into the game folder.
 - To keep your saves somewhere else as well, copy the folder `disc/mc0/` somewhere safe.
 
 ## If something goes wrong
@@ -213,6 +237,7 @@ no game files in it.
 | `iso/`, `disc/` | Your copy of the game disc, and inside `disc/` your saves | No, the game needs both |
 | `disc/mc0/` | The memory card with your saves | No |
 | `saves_backup/` | The last 5 copies of your saves, made at each start | Yes, but they are your safety net |
+| `settings_backup/` | The last 5 copies of your settings and button mapping | Yes |
 | `screenshots/` | Your F12 screenshots | Yes |
 | `problem_report_*.zip` | Problem reports you made | Yes, once sent |
 | `movies_hd/` | Re-made movies | Only if you want the originals back for good |
