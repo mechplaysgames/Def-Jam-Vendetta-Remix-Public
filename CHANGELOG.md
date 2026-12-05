@@ -3,7 +3,7 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-## Unreleased
+## v0.2.5-test, 2026-12-05
 
 - Fixed: Grimeyville on the top resolution step ("4K + smoothest") no longer falls to a few frames per second for
   seconds at a time. From "4K + smoother edges" up, the picture is no longer drawn at double height (both steps
