@@ -21,7 +21,8 @@ and loading a user works there. Story mode and two players are barely tested. Re
 - Keyboard and controller support with button mapping, and optional Xbox and Switch button prompts
 - Optional extras made on your own PC from your own disc: movies re-made at four times the detail and at
   60 fps, and sharper text and textures
-- An unlock-all switch, and crash reports to send when something goes wrong
+- Cheats (unlock everything, infinite health, full momentum, the hidden story scene select), a launcher that tells
+  you when a new version is out, and crash reports to send when something goes wrong
 
 ## Install
 

@@ -85,7 +85,25 @@ Two things to know:
 - Restart and Quit lose anything you have not saved, so they ask for a second press.
 
 The launcher's main page has the same volume and vibration settings; its **More options** page has the FPS counter,
-Pause in the background and Skip intro movies.
+Pause in the background, Skip intro movies and Check for updates.
+
+### Cheats
+
+**CHEATS** in the settings panel opens a page of switches. They last until the game is closed.
+
+- **Unlock everything:** every fighter, costume, stage and gallery picture for the profile you are using. The
+  game keeps them if it saves your profile while this is on. (The launcher's Extras page has the same switch,
+  to have it on from the start.)
+- **Infinite health:** player 1, the fighter on the left, never runs out of health.
+- **Full momentum:** player 1's momentum bar stays full, so Blazin' is always ready (flick the right stick).
+- **Story scene select:** the game's hidden debug Story mode. Switch it on, then choose Story: a screen lets
+  you pick the story scene, your money and the language.
+
+### Updates
+
+When the launcher opens it asks GitHub whether a newer version is out. If one is, a yellow bar over the picture
+says so; click it or press **U** to open its download page. Nothing is downloaded or installed by itself.
+**Check for updates** on the More options page turns this off.
 
 ### Screenshots, the FPS counter and the background pause
 

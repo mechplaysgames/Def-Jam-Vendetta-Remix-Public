@@ -5,6 +5,7 @@
 // While the panel is open the game is paused (pause_patch.py: the EE scheduler stops between guest slices and
 // the audio output is silent) and it receives no pad or keyboard input.
 // The Controls page edits the button mapping (controls.cfg, tools/input/ps2x_controls.h); changes work at once.
+// The Cheats page switches cheats on and off for this session (cheats_patch.py writes them into the game).
 // Also here, outside the panel: the FPS counter, F12 screenshots (screenshots/), pausing while the window is in the
 // background, and a backup of the memory card folders at every start (saves_backup/, the last 5 kept).
 #include <chrono>
@@ -28,6 +29,7 @@ void ps2xRumbleSetLevel(int level); // 0 off, 1 low, 2 medium, 3 full
 int ps2xRumbleLevel();
 extern std::atomic<int> g_ps2xVolMusic; // iop_spu2.cpp (volume_patch.py), percent
 extern std::atomic<int> g_ps2xVolSfx;
+extern std::atomic<int> g_ps2xCheats; // Pad.cpp (cheats_patch.py), a bit mask: 1 unlock all, 2 health, 4 momentum, 8 story select
 void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now);
 
 namespace
@@ -62,7 +64,7 @@ namespace
     }
 
     enum Ps2xMenuItem { MiResume, MiDisplay, MiSharpen, MiMusicVol, MiSfxVol, MiSfx, MiResolution, MiAspect, MiHdTex, MiHdMovies, MiSmooth, MiPrompts,
-                        MiControls, MiRumble, MiFps, MiFocusPause, MiSkipIntro, MiRestart, MiQuit, MiCount };
+                        MiControls, MiCheats, MiRumble, MiFps, MiFocusPause, MiSkipIntro, MiRestart, MiQuit, MiCount };
 
     struct Ps2xMenuValues
     {
@@ -104,7 +106,22 @@ namespace
         double waitStart = 0.0;
         unsigned char lastRaw[17] = {};
         ps2x_controls::Map map;
+        // Cheats page: one row per cheat, then "back"
+        bool cheats = false;
+        int chtSelected = 0;
     };
+    struct Ps2xCheat
+    {
+        int bit;
+        const char *label, *help;
+    };
+    const Ps2xCheat kPs2xCheats[] = {
+        {1, "UNLOCK EVERYTHING", "Every fighter, stage and gallery picture for the profile in use. A profile saved while it is on keeps them."},
+        {2, "INFINITE HEALTH", "Player 1 (the left fighter) never runs out of health."},
+        {4, "FULL MOMENTUM", "Player 1's momentum bar stays full, so Blazin' is always ready (right stick)."},
+        {8, "STORY SCENE SELECT", "The game's hidden debug Story mode: enter Story to pick the scene, money and language."},
+    };
+    constexpr int kPs2xCheatCount = 4, kPs2xCheatRows = kPs2xCheatCount + 1;
     constexpr int kPs2xCtlReset = ps2x_controls::ButtonCount, kPs2xCtlBack = ps2x_controls::ButtonCount + 1,
                   kPs2xCtlRows = ps2x_controls::ButtonCount + 2;
 
@@ -268,6 +285,9 @@ namespace
     // launcher.cfg is shared with the launcher: keep its other lines, replace ours.
     void ps2xMenuSave()
     {
+        // automated test runs (a menu key feed, or a test memory card) never change the player's settings
+        if (std::getenv("PS2X_MENU_TEST") != nullptr || std::getenv("PS2X_MC_ROOT") != nullptr)
+            return;
         const Ps2xMenuState &m = g_ps2xMenu;
         std::vector<std::pair<std::string, std::string>> lines;
         {
@@ -462,6 +482,7 @@ void ps2xMenuUpdate()
         m.open = !m.open;
         m.confirm = false;
         m.controls = false;
+        m.cheats = false;
         m.waiting = false;
         if (m.open)
             ps2xRumbleSet(0, 0, nullptr, t); // the game is paused and will not stop the motors itself
@@ -533,6 +554,26 @@ void ps2xMenuUpdate()
         }
         std::memcpy(m.lastRaw, raw, sizeof(raw));
     }
+    else if (m.open && m.cheats)
+    {
+        int move = 0;
+        bool flip = false, back = false;
+        if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S) || (pressed & 0x0040u) || testKey == 'd') move = 1;
+        if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W) || (pressed & 0x0010u) || testKey == 'u') move = -1;
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_X) || IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_RIGHT) ||
+            (pressed & 0x40A0u) || testKey == 'a' || testKey == 'l' || testKey == 'r')
+            flip = true;
+        if (IsKeyPressed(KEY_BACKSPACE) || IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_C) || (pressed & 0x2000u) || testKey == 'b') back = true;
+        if (move != 0)
+            m.chtSelected = (m.chtSelected + move + kPs2xCheatRows) % kPs2xCheatRows;
+        if (flip && m.chtSelected < kPs2xCheatCount)
+        {
+            const int now = g_ps2xCheats.fetch_xor(kPs2xCheats[m.chtSelected].bit, std::memory_order_relaxed) ^ kPs2xCheats[m.chtSelected].bit;
+            std::fprintf(stderr, "[menu] cheat %s: %s\n", kPs2xCheats[m.chtSelected].label, (now & kPs2xCheats[m.chtSelected].bit) ? "on" : "off");
+        }
+        if (back || (flip && m.chtSelected == kPs2xCheatCount))
+            m.cheats = false;
+    }
     else if (m.open)
     {
         int move = 0, change = 0;
@@ -549,7 +590,13 @@ void ps2xMenuUpdate()
             m.selected = (m.selected + move + MiCount) % MiCount;
             m.confirm = false;
         }
-        const bool action = m.selected == MiResume || m.selected == MiRestart || m.selected == MiQuit || m.selected == MiControls;
+        const bool action = m.selected == MiResume || m.selected == MiRestart || m.selected == MiQuit || m.selected == MiControls || m.selected == MiCheats;
+        if (accept && m.selected == MiCheats)
+        {
+            m.cheats = true;
+            m.chtSelected = 0;
+            accept = false;
+        }
         if (accept && m.selected == MiControls)
         {
             m.controls = true;
@@ -702,6 +749,51 @@ namespace
     }
 }
 
+namespace
+{
+    void ps2xMenuDrawCheats(float sw, float sh, float u, double t)
+    {
+        Ps2xMenuState &m = g_ps2xMenu;
+        const int on = g_ps2xCheats.load(std::memory_order_relaxed);
+        const float rowW = 980.0f * u, rowH = 62.0f * u, rowX = (sw - rowW) * 0.5f;
+        const float blockH = kPs2xCheatRows * rowH + 230.0f * u;
+        const float top = (sh - blockH) * 0.5f;
+        const char *title = "CHEATS";
+        ps2xMenuText(title, (sw - ps2xMenuTextWidth(title, 64.0f * u)) * 0.5f, top, 64.0f * u, Color{240, 200, 60, 255});
+        const float rowY0 = top + 96.0f * u;
+        for (int i = 0; i < kPs2xCheatRows; ++i)
+        {
+            const float y = rowY0 + i * rowH;
+            const bool sel = i == m.chtSelected;
+            const float pulse = sel ? 0.5f + 0.5f * static_cast<float>(std::sin(t * 6.0)) : 0.0f;
+            if (sel)
+                ps2xMenuSlab(rowX - 18.0f * u, y - 3.0f * u, rowW + 36.0f * u, rowH - 4.0f * u, 16.0f * u,
+                             Color{static_cast<unsigned char>(200 + 40 * pulse), 24, 30, 255}, Color{120, 8, 12, 255});
+            else
+                ps2xMenuSlab(rowX, y, rowW, rowH - 10.0f * u, 13.0f * u, Color{30, 30, 34, 215}, Color{12, 12, 14, 230});
+            const Color fg = sel ? Color{255, 255, 255, 255} : Color{215, 215, 220, 255};
+            if (i == kPs2xCheatCount)
+            {
+                ps2xMenuText("<  BACK", rowX + 34.0f * u, y + 9.0f * u, 32.0f * u, fg);
+                continue;
+            }
+            ps2xMenuText(kPs2xCheats[i].label, rowX + 34.0f * u, y + 9.0f * u, 32.0f * u, fg);
+            const bool active = (on & kPs2xCheats[i].bit) != 0;
+            const char *value = active ? "On" : "Off";
+            const float vs = 29.0f * u;
+            const float vx = rowX + rowW - 60.0f * u - ps2xMenuTextWidth(value, vs);
+            ps2xMenuText(value, vx, y + 11.0f * u, vs, active ? Color{120, 230, 120, 255} : (sel ? Color{255, 230, 120, 255} : Color{200, 200, 205, 255}));
+        }
+        const float fy = rowY0 + kPs2xCheatRows * rowH + 14.0f * u;
+        const char *help = m.chtSelected < kPs2xCheatCount ? kPs2xCheats[m.chtSelected].help : "Back to the settings.";
+        ps2xMenuText(help, (sw - ps2xMenuTextWidth(help, 22.0f * u)) * 0.5f, fy, 22.0f * u, Color{255, 230, 120, 235});
+        const char *help1 = "Cross / Enter: switch on or off     Circle / Backspace: back";
+        const char *help2 = "Cheats last until the game is closed. Unlocks stay once the game saves your profile.";
+        ps2xMenuText(help1, (sw - ps2xMenuTextWidth(help1, 21.0f * u)) * 0.5f, fy + 40.0f * u, 21.0f * u, Color{215, 215, 220, 235});
+        ps2xMenuText(help2, (sw - ps2xMenuTextWidth(help2, 20.0f * u)) * 0.5f, fy + 72.0f * u, 20.0f * u, Color{230, 220, 190, 220});
+    }
+}
+
 // Main thread, inside BeginDrawing / EndDrawing, after the game picture.
 namespace
 {
@@ -810,6 +902,11 @@ void ps2xMenuDraw()
         ps2xMenuDrawControls(sw, sh, u, t);
         return;
     }
+    if (m.cheats)
+    {
+        ps2xMenuDrawCheats(sw, sh, u, t);
+        return;
+    }
     // rows shrink to fit: the panel is drawn for a 1920 x 1080 screen scaled by u
     const float k = std::min(1.0f, (1080.0f - 210.0f) / (MiCount * 62.0f));
     const float rowW = 980.0f * u, rowH = 62.0f * u * k, rowX = (sw - rowW) * 0.5f;
@@ -849,6 +946,18 @@ void ps2xMenuDraw()
         case MiHdMovies: label = "HI-RES MOVIES"; star = m.now.moviehd != m.started.moviehd; std::snprintf(value, sizeof(value), "%s", m.now.moviehd ? "On" : "Off (original)"); break;
         case MiSmooth: label = "60 FPS MOVIES"; star = m.now.movie60 != m.started.movie60; std::snprintf(value, sizeof(value), "%s", m.now.movie60 ? "On" : "Off (30 fps)"); break;
         case MiControls: label = "CONTROLS  >"; break;
+        case MiCheats:
+        {
+            static char s_cheatLabel[48];
+            const int c = g_ps2xCheats.load(std::memory_order_relaxed);
+            const int n = (c & 1) + ((c >> 1) & 1) + ((c >> 2) & 1) + ((c >> 3) & 1);
+            if (n > 0)
+                std::snprintf(s_cheatLabel, sizeof(s_cheatLabel), "CHEATS  >     (%d on)", n);
+            else
+                std::snprintf(s_cheatLabel, sizeof(s_cheatLabel), "CHEATS  >");
+            label = s_cheatLabel;
+            break;
+        }
         case MiRumble: label = "VIBRATION"; std::snprintf(value, sizeof(value), "%s", kPs2xMenuRumbleNames[ps2xRumbleLevel()]); break;
         case MiMusicVol: label = "MUSIC AND MOVIES VOLUME"; std::snprintf(value, sizeof(value), "%d%%", m.musicVol); break;
         case MiSfxVol: label = "SOUND EFFECTS VOLUME"; std::snprintf(value, sizeof(value), "%d%%", m.sfxVol); break;

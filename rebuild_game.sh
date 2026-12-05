@@ -31,6 +31,7 @@ cp -f project/output.new/*.cpp "$RT/src/runner/"
 cp -f project/output.new/*.h "$RT/include/"
 rm -rf project/output && mv project/output.new project/output
 python3 tools/scripts/widescreen_patch.py tools/PS2Recomp
+python3 tools/scripts/storyselect_patch.py tools/PS2Recomp
 if [[ -f vu1_dump/index.txt ]]; then
   echo "==> translating VU1 microcode (vu1_dump -> native code)"
   GEN=$RT/src/lib/vu/vu1_aot_generated.cpp

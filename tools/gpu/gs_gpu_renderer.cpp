@@ -1166,6 +1166,10 @@ void ps2xGpuSetTexSharp(uint32_t mode, uint32_t cap)
     g_ps2xTexSharp.store(((mode & 3u) << 1) | ((cap & 0xFFu) << 8), std::memory_order_relaxed);
 }
 static std::atomic<float> g_ps2xHudScale{-1.0f};
+// A fight is on screen (a 3D scene with the fight HUD, not a results screen): read by the test player
+// (testbot_patch.py), which only presses buttons while this is set. Results screens are only told apart in 16:9
+// (the HUD measurements are made there); in 4:3 it is set whenever a 3D scene is shown.
+std::atomic<bool> g_ps2xInFight{false};
 static std::atomic<uint32_t> g_ps2xHudMask{227u};
 
 static float ps2xHudScale()
@@ -2841,6 +2845,7 @@ void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &
     }
     else if (m_upperSide2dFrame <= 10u)
         m_fightHud = true;
+    g_ps2xInFight.store(m_fightHud, std::memory_order_relaxed);
     m_depthPrimsFrame = 0u;
     m_upperSide2dFrame = 0u;
     m_upperLeft2dFrame = m_upperRight2dFrame = 0u;

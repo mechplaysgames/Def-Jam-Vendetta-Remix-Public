@@ -4,6 +4,7 @@
 #include "raylib.h"
 #include "../input/ps2x_controls.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -30,6 +31,7 @@
 #include <stdlib.h>
 std::string ps2xWinChooseDisc(); // launcher_win.cpp: the standard "Open" box; empty if cancelled
 std::string ps2xWinSystemInfo(); // launcher_win.cpp: Windows version, processor and memory, for problem reports
+std::string ps2xWinHttpGet(const std::string &url); // launcher_win.cpp: a web page as a string (the update check)
 int ps2xWinRun(const std::string &commandLine, const std::function<void(const std::string &)> &onLine); // launcher_win.cpp
 extern "C" __declspec(dllimport) int __stdcall CreateHardLinkA(const char *newName, const char *existingName, void *security);
 static inline int ps2xSetEnv(const char *name, const char *value, int overwrite)
@@ -78,6 +80,7 @@ namespace
         int fps = 0;        // frame-rate counter in the corner (PS2X_FPS_COUNTER)
         int focuspause = 1; // pause while the game window is in the background (PS2X_FOCUS_PAUSE)
         int skipintro = 0;  // skip the EA logo and the intro movie (PS2X_SKIP_INTRO)
+        int updatecheck = 1; // look on GitHub for a newer release when the launcher opens
         int capture = 0;    // save the game's images to textures_dump/ on the next run only (PS2X_TEX_DUMP); not stored
     };
 
@@ -731,6 +734,7 @@ namespace
                 else if (!std::strcmp(key, "fps")) s.fps = value;
                 else if (!std::strcmp(key, "focuspause")) s.focuspause = value;
                 else if (!std::strcmp(key, "skipintro")) s.skipintro = value;
+                else if (!std::strcmp(key, "updatecheck")) s.updatecheck = value;
             }
             std::fclose(f);
         }
@@ -756,6 +760,7 @@ namespace
         s.fps = s.fps ? 1 : 0;
         s.focuspause = s.focuspause ? 1 : 0;
         s.skipintro = s.skipintro ? 1 : 0;
+        s.updatecheck = s.updatecheck ? 1 : 0;
     }
 
     void save(const Settings &s)
@@ -766,6 +771,7 @@ namespace
                          s.aspect, s.renderer, s.perf, s.sharp);
             std::fprintf(f, "texhd=%d\nmoviehd=%d\nmovie60=%d\nsfxgauss=%d\nprompts=%d\nunlock=%d\n", s.texhd, s.moviehd, s.movie60, s.sfxgauss, s.prompts, s.unlock);
             std::fprintf(f, "vibration=%d\nmusicvol=%d\nsfxvol=%d\nfps=%d\nfocuspause=%d\nskipintro=%d\n", s.vibration, s.musicvol, s.sfxvol, s.fps, s.focuspause, s.skipintro);
+            std::fprintf(f, "updatecheck=%d\n", s.updatecheck);
             std::fclose(f);
         }
     }
@@ -897,6 +903,102 @@ namespace
     }
 
     // Writes the zip next to the launcher; returns its name, or an empty string if it could not be written.
+    // The update check: GitHub's list of the public repository's releases, read once in the background when the
+    // launcher opens (curl on Linux, urlmon on Windows; no answer within 8 seconds or no network = nothing shown).
+    // A newer release than DJV_VERSION is offered as a bar over the picture; it opens the release page.
+    struct UpdateCheck
+    {
+        std::mutex lock;
+        std::string tag, url; // set when a newer release is out
+        std::atomic<bool> busy{false};
+    };
+
+    // "v0.2.3-test" -> {0, 2, 3}; false if it does not start with v<number>.<number>
+    bool versionNumbers(const std::string &v, int out[3])
+    {
+        out[0] = out[1] = out[2] = 0;
+        return std::sscanf(v.c_str(), "v%d.%d.%d", &out[0], &out[1], &out[2]) >= 2;
+    }
+
+    // The first "key": "value" string after position `from` in a JSON text (enough for GitHub's release list)
+    std::string jsonString(const std::string &json, const char *key, size_t from = 0, size_t *at = nullptr)
+    {
+        const std::string k = std::string("\"") + key + "\"";
+        size_t p = json.find(k, from);
+        if (p == std::string::npos)
+            return std::string();
+        p = json.find(':', p + k.size());
+        if (p == std::string::npos)
+            return std::string();
+        p = json.find('"', p);
+        if (p == std::string::npos)
+            return std::string();
+        const size_t e = json.find('"', p + 1);
+        if (e == std::string::npos)
+            return std::string();
+        if (at)
+            *at = p;
+        return json.substr(p + 1, e - p - 1);
+    }
+
+    void startUpdateCheck(UpdateCheck &uc)
+    {
+        if (uc.busy.exchange(true))
+            return;
+        std::thread([&uc]
+        {
+            const char *url = "https://api.github.com/repos/mechplaysgames/Def-Jam-Vendetta-Remix-Public/releases?per_page=10";
+            std::string json;
+            if (const char *fake = std::getenv("PS2X_LAUNCHER_FAKE_UPDATE")) // tests: pretend this tag is out
+                json = std::string("[{\"tag_name\": \"") + fake + "\"}]";
+            else
+            {
+#if defined(_WIN32)
+                json = ps2xWinHttpGet(url);
+#else
+                const std::string cmd = std::string("curl -fsSL --max-time 8 -A djv-remix-launcher -H 'Accept: application/vnd.github+json' '") + url + "' 2>/dev/null";
+                if (FILE *f = popen(cmd.c_str(), "r"))
+                {
+                    char buf[4096];
+                    size_t n = 0;
+                    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0 && json.size() < (4u << 20))
+                        json.append(buf, n);
+                    pclose(f);
+                }
+#endif
+            }
+            // the newest release by version number (the list is newest first, but a re-published one can move)
+            int mine[3], best[3] = {-1, -1, -1};
+            versionNumbers(DJV_VERSION, mine);
+            std::string bestTag;
+            size_t pos = 0;
+            for (int guard = 0; guard < 50; ++guard)
+            {
+                size_t at = 0;
+                const std::string tag = jsonString(json, "tag_name", pos, &at);
+                if (tag.empty())
+                    break;
+                int v[3];
+                if (versionNumbers(tag, v) && std::lexicographical_compare(best, best + 3, v, v + 3))
+                {
+                    std::copy(v, v + 3, best);
+                    bestTag = tag;
+                }
+                pos = at + 1;
+            }
+            if (!bestTag.empty() && std::lexicographical_compare(mine, mine + 3, best, best + 3))
+            {
+                std::lock_guard<std::mutex> g(uc.lock);
+                uc.tag = bestTag;
+                // its page, from the tag (letters, digits and . - _ only, so nothing odd ends up in the address)
+                const bool plain = std::all_of(bestTag.begin(), bestTag.end(), [](char c)
+                                               { return std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-' || c == '_'; });
+                uc.url = "https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/releases" + (plain ? "/tag/" + bestTag : std::string());
+            }
+            uc.busy = false;
+        }).detach();
+    }
+
     std::string makeProblemReport()
     {
         char stamp[32];
@@ -1211,6 +1313,9 @@ int main(int argc, char **argv)
 
     Settings s;
     load(s);
+    UpdateCheck updates;
+    if (s.updatecheck && (!selfTest || std::getenv("PS2X_LAUNCHER_FAKE_UPDATE")))
+        startUpdateCheck(updates);
 
     const int W = 960, H = 600;
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
@@ -1286,10 +1391,10 @@ int main(int argc, char **argv)
     const int nPrompts[3] = {1, countFiles("textures_prompts/xbox", ".png"), countFiles("textures_prompts/switch", ".png")};
 
     enum Item { Play, Resolution, Display, Aspect, Sharpen, Renderer, Controls, Options, Extras, Quit, HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Report,
-                Rumble, MusicVol, SfxVol, Fps, FocusPause, SkipIntro, Back };
+                Rumble, MusicVol, SfxVol, Fps, FocusPause, SkipIntro, UpdateCheckRow, Back };
     static const Item kMainPage[] = {Play, Resolution, Display, Aspect, Sharpen, Renderer, MusicVol, SfxVol, Rumble, Controls, Options, Extras, Quit};
     static const Item kExtrasPage[] = {HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Report, Back};
-    static const Item kOptionsPage[] = {Fps, FocusPause, SkipIntro, Back};
+    static const Item kOptionsPage[] = {Fps, FocusPause, SkipIntro, UpdateCheckRow, Back};
     const int kMainCount = static_cast<int>(sizeof(kMainPage) / sizeof(kMainPage[0]));
     const int kExtrasCount = static_cast<int>(sizeof(kExtrasPage) / sizeof(kExtrasPage[0]));
     const int kOptionsCount = static_cast<int>(sizeof(kOptionsPage) / sizeof(kOptionsPage[0]));
@@ -1676,6 +1781,7 @@ int main(int argc, char **argv)
             case Fps: s.fps ^= 1; break;
             case FocusPause: s.focuspause ^= 1; break;
             case SkipIntro: s.skipintro ^= 1; break;
+            case UpdateCheckRow: s.updatecheck ^= 1; break;
             case Capture: s.capture ^= 1; break;
             default: break;
             }
@@ -1815,6 +1921,7 @@ int main(int argc, char **argv)
             case Fps: label = "FPS counter"; kind = Toggle; number = s.fps; break;
             case FocusPause: label = "Pause in the background"; kind = Toggle; number = s.focuspause; break;
             case SkipIntro: label = "Skip intro movies"; kind = Toggle; number = s.skipintro; break;
+            case UpdateCheckRow: label = "Check for updates"; kind = Toggle; number = s.updatecheck; break;
             case Unlock: label = "Unlock everything"; kind = Toggle; number = s.unlock; break;
             case Perf: label = "Performance log"; kind = Toggle; number = s.perf; break;
             case Report:
@@ -2027,6 +2134,7 @@ int main(int argc, char **argv)
                 case Fps: line1 = "Shows frames per second in the top-left corner while you play."; break;
                 case FocusPause: line1 = "Pauses the game and its sound while another window is in front (alt-tab), and carries on when you come back."; break;
                 case SkipIntro: line1 = "Starts at the title screen: the EA logo and the intro movie are skipped."; break;
+                case UpdateCheckRow: line1 = "When the launcher opens, asks GitHub whether a newer version is out and offers its download page. Nothing is installed by itself."; break;
                 case Report:
                     line1 = reportNote.empty() ? "Zips the game's logs, your settings and a description of your PC (no game files), then opens the bug report page."
                                                : reportNote + ". Attach it to your report; no game files are in it.";
@@ -2051,6 +2159,29 @@ int main(int argc, char **argv)
                     ui::say(fonts.body, l.c_str(), ui::kX, y, 12.0f, ui::kWarn);
                     y += 16.0f;
                 }
+        }
+
+        // a newer release: a bar over the picture; a click or U opens its page
+        {
+            std::string tag, url;
+            {
+                std::lock_guard<std::mutex> g(updates.lock);
+                tag = updates.tag;
+                url = updates.url;
+            }
+            if (!tag.empty() && !controlsPage)
+            {
+                const Rectangle bar{18.0f, ui::kFooterY - 48.0f, 440.0f, 34.0f};
+                const Vector2 mouse{GetMousePosition().x / uiScale, GetMousePosition().y / uiScale};
+                const bool hover = CheckCollisionPointRec(mouse, bar);
+                DrawRectangleRounded(bar, 0.3f, 6, hover ? Color{255, 210, 70, 255} : Color{240, 190, 50, 245});
+                const std::string line = "NEW VERSION  " + tag + "  IS OUT";
+                ui::say(fonts.bold, line.c_str(), bar.x + 14.0f, bar.y + 9.0f, 13.0f, Color{20, 20, 24, 255});
+                const char *how = "Click or press U to download";
+                ui::say(fonts.body, how, bar.x + bar.width - 14.0f - ui::width(fonts.body, how, 11.5f), bar.y + 10.5f, 11.5f, Color{40, 34, 20, 255});
+                if (!selfTest && ((hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) || (IsKeyPressed(KEY_U) && !waiting)))
+                    OpenURL(url.c_str());
+            }
         }
 
         // the status bar: disc, controller, version, and the keys

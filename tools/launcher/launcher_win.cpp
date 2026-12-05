@@ -3,8 +3,30 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include <commdlg.h>
+#include <urlmon.h>
+#include <fstream>
+#include <sstream>
 #include <functional>
 #include <string>
+
+// The launcher's update check: one web page (GitHub's list of releases) into a string, empty on any failure.
+// URLDownloadToFile (urlmon) needs no console window, unlike running curl.exe.
+std::string ps2xWinHttpGet(const std::string &url)
+{
+    char dir[MAX_PATH] = "", file[MAX_PATH] = "";
+    if (!GetTempPathA(MAX_PATH, dir) || !GetTempFileNameA(dir, "djv", 0, file))
+        return std::string();
+    std::string out;
+    if (URLDownloadToFileA(nullptr, url.c_str(), file, 0, nullptr) == S_OK)
+    {
+        std::ifstream in(file, std::ios::binary);
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        out = ss.str();
+    }
+    DeleteFileA(file);
+    return out;
+}
 
 std::string ps2xWinChooseDisc()
 {
