@@ -84,8 +84,16 @@ Two things to know:
 - The game is paused while the panel is open, and carries on where it stopped when you close it.
 - Restart and Quit lose anything you have not saved, so they ask for a second press.
 
-The launcher's main page has the same volume and vibration settings; its **More options** page has the FPS counter,
-Pause in the background, Skip intro movies and Check for updates.
+The launcher's main page has the same volume and vibration settings. Its **More options** page has:
+
+- **In the game:** FPS counter, Pause in the background, Skip intro movies, **Hide the mouse in full screen** (on
+  by default; moving the mouse shows it for 2 seconds), **Achievement pop-ups** (off still earns them, just
+  quietly), **Recording mode** (keeps the FPS counter, pop-ups, notes and mouse pointer off the screen; also in the
+  settings panel) and Check for updates.
+- **Your files:** **Achievements** (all 24, which ones you have and when you got them, and your fights won),
+  **Stats** (wins and losses, streaks, pins, knockouts, time fought and wins with each fighter),
+  **Restore a backup** (see [Saving](#saving)) and **Open folder** (left / right picks the game folder, your
+  screenshots or your saves, Enter opens it in your file manager).
 
 ### Cheats
 
@@ -106,17 +114,21 @@ Pause in the background, Skip intro movies and Check for updates.
 
 ### Achievements
 
-21 achievements, counted from player 1's side. A gold pop-up appears when you unlock one, and **ACHIEVEMENTS** in
+24 achievements, counted from player 1's side. A gold pop-up appears when you unlock one, and **ACHIEVEMENTS** in
 the settings panel lists them all with the number of fights you have won:
 
 | Achievement | How |
 |---|---|
-| D-Mob's Down, Picked Pockets, Melted, House Cleaned | Beat D-Mob, Pockets, Snowman and House in Story mode |
+| Drake Dropped, Steel Bent, D-Mob's Down | Beat Drake, Steel and D-Mob in Story mode |
+| Picked Pockets, Melted, House Cleaned | Beat Pockets, Snowman and House in Story mode |
 | Method Broken, Red Alert, N.O.R.E. No More, Ludicrous | Beat Method Man, Redman, N.O.R.E. and Ludacris in Story mode |
 | Dog Days, Murray's Moment, West Coast Down, Capone Caught | Beat DMX, Keith Murray, WC and Capone in Story mode |
-| Ghost Busted, Face Off, Flex Off, Budden Buried | Beat Ghostface Killah, Scarface, Funkmaster Flex and Joe Budden in Story mode |
+| Ghost Busted, Face Off | Beat Ghostface Killah and Scarface in Story mode |
 | Briggs / Tank / Proof / Spider Is Blazin' | Land a Blazin' move as that fighter (any mode): fill the bar, flick the right stick, then grab and flick it again |
 | Never Say Die | Win a fight while you're in danger (your health bar is empty) |
+| The Top of the Card | Beat Story mode (take down D-Mob in the Def Jam tournament) |
+| New Girl | In a Story girl fight, pick the new girl and win, so she becomes your girlfriend |
+| Ride or Die | Beat Story mode without ever changing girlfriends, defending her in at least one girl fight |
 
 Fights with Infinite health, Player 2 infinite health or Full momentum on do not count. They are kept in
 `achievements.cfg` in the game folder and backed up with your settings in `settings_backup/`.
@@ -207,10 +219,12 @@ The game saves by itself to a memory card kept in the folder `disc/mc0/`, the sa
 - A new user is written to the card after its first finished match, not when you create it. If you quit before
   then, the user is gone.
 - Every time the game starts it copies `disc/mc0/` to `saves_backup/<date and time>/` (only when something has
-  changed since the last copy) and keeps the last 5. To go back to one, close the game and copy its `mc0` folder
-  over `disc/mc0/`.
+  changed since the last copy) and keeps the last 5.
+- **To go back to one:** in the launcher, More options, **Restore a backup**. Pick a date and press Enter twice.
+  What is there now is first kept as a new backup, so a restore can always be undone the same way.
 - Your settings get the same: `launcher.cfg`, `controls.cfg` and `achievements.cfg` are copied to `settings_backup/<date and time>/`
-  when they have changed, the last 5 kept. To go back, copy the two files from one of them into the game folder.
+  when they have changed, the last 5 kept. **Restore a backup** puts them back the same way (restoring settings
+  also brings back the achievements from that date).
 - To keep your saves somewhere else as well, copy the folder `disc/mc0/` somewhere safe.
 
 ## If something goes wrong
@@ -237,7 +251,8 @@ no game files in it.
 | `iso/`, `disc/` | Your copy of the game disc, and inside `disc/` your saves | No, the game needs both |
 | `disc/mc0/` | The memory card with your saves | No |
 | `saves_backup/` | The last 5 copies of your saves, made at each start | Yes, but they are your safety net |
-| `settings_backup/` | The last 5 copies of your settings and button mapping | Yes |
+| `settings_backup/` | The last 5 copies of your settings, button mapping and achievements | Yes |
+| `achievements.cfg` | Your achievements and number of fights won | Only to start them over |
 | `screenshots/` | Your F12 screenshots | Yes |
 | `problem_report_*.zip` | Problem reports you made | Yes, once sent |
 | `movies_hd/` | Re-made movies | Only if you want the originals back for good |

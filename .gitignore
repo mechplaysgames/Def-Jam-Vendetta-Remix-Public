@@ -29,6 +29,8 @@ vu1_dump/
 audio_spu2.wav
 audio_out.wav
 claude_ctl/
+# Release builds
+release/
 DefJamLauncher
 launcher.cfg
 launcher_preview*.png

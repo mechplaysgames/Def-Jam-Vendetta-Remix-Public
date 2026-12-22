@@ -3,12 +3,30 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-## Unreleased
+## v0.2.6-test, 2026-12-21
 
-- New: achievements. 21 to earn: beat each of 16 Story opponents (from D-Mob up to the bosses), land a Blazin'
-  move as each of Briggs, Tank, Proof and Spider, and win a fight while you're in danger. A gold pop-up shows
-  each one, and ACHIEVEMENTS in the settings panel (F1) lists them with your wins. Kept in `achievements.cfg`,
-  backed up with your settings
+- Fixed: the settings backup said it failed (and old copies piled up) when there was no `achievements.cfg` or
+  `controls.cfg` yet; the memory-card backup had the same problem without a second card
+- Fixed: automated test runs no longer make backups of your saves and settings (they could push your real
+  backups out of the last 5)
+- Fixed: losing a Story girl fight as your girlfriend now counts as changing girlfriends for Ride or Die
+- Fixed: a text helper the game uses on some screens (around the memory card checks) was handed no text and
+  then read leftover bytes; it now gets an empty text, as on a PS2. This also removes about 250 lines of
+  "vsprintf error" from `run.log` per session
+- New: achievements. 24 to earn: beat each of 16 Story opponents (from Drake and Steel up to the bosses), land a Blazin'
+  move as each of Briggs, Tank, Proof and Spider, win a fight while you're in danger, beat Story mode, win a
+  girl fight as the new girl, and beat Story without ever changing girlfriends. A gold pop-up shows each one, and
+  ACHIEVEMENTS in the settings panel (F1) lists them with your wins. Kept in `achievements.cfg`, backed up with
+  your settings
+- New in the launcher (More options): **Achievements**, a page with all 24, which you have and when you got
+  them; **Restore a backup**, which puts back one of the last 5 copies of your saves or settings (what is there
+  now is kept as a new backup first, so it can be undone); **Open folder** for the game folder, screenshots or
+  saves; **Achievement pop-ups** on or off; and **Hide the mouse in full screen** (on by default, moving the
+  mouse shows it for 2 seconds)
+- New in the launcher (More options): **Stats**, a page with your wins and losses, winning streaks, wins by pin and
+  by knockout, Blazin' moves landed, time fought and wins with each fighter, counted from this version on
+- New: **Recording mode** (More options and the settings panel) keeps the FPS counter, pop-ups, notes and mouse
+  pointer off the screen while you record
 - Faster: VU1 handing geometry to the GS no longer clears a 64 KB buffer and copies byte by byte every time
   (about 22,000 times a second in a Face Club fight). That is about 15% less VU1 work on the game thread there,
   more headroom against the game slowing down in busy fights (`PS2X_XGKICK_SLOW=1` brings back the old way)

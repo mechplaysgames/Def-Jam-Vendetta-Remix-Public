@@ -15,9 +15,9 @@ from pathlib import Path
 root = Path(sys.argv[1])
 pad = root / "ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp"
 s = pad.read_text()
-# an earlier version of the test player is taken out first (this one carries the marker "testbot v16")
+# an earlier version of the test player is taken out first (this one carries the marker "testbot v19")
 import re
-if "applyTestBot(" in s and "testbot v16" not in s:
+if "applyTestBot(" in s and "testbot v19" not in s:
     start = s.index("        // PS2X_TEST_BOT=1 and claude_ctl/bot.txt")
     # up to the end of applyTestBot only (other patches put their functions after it, e.g. cheats_patch.py)
     fn = s.index("        void applyTestBot(", start)
@@ -26,13 +26,13 @@ if "applyTestBot(" in s and "testbot v16" not in s:
         end += 1
     s = s[:start] + s[end:]
     s = re.sub(r"\n                    applyTestBot\(state[^\n]*\);", "", s)
-if "testbot v16" not in s:
+if "testbot v19" not in s:
     old = '''        void applyScriptState(PadInputState &state)
         {
 '''
     assert s.count(old) == 1
     s = s.replace(old, '''        // PS2X_TEST_BOT=1 and claude_ctl/bot.txt "1": a button-mashing test player on the first pad (testbot_patch.py,
-        // testbot v16). Def Jam Vendetta's pad: Square strike, X grapple (held: hard grapple), Triangle + direction
+        // testbot v19). Def Jam Vendetta's pad: Square strike, X grapple (held: hard grapple), Triangle + direction
         // throw while grappling, L1 pin or dodge, R1 block, right stick blaze.
         // PS2X_TEST_POKE=1: claude_ctl/poke.txt holds "<hex address> <b|w|f> <value>" lines, written into EE RAM at
         // every pad read while they are in the file (test tool, for finding what a memory value does)
@@ -117,9 +117,26 @@ if "testbot v16" not in s:
                     std::memcpy(&f, rdram + addr, sizeof(f));
                 return std::isfinite(f) ? f : 1.0f;
             };
+            // Being pinned ("TAP ANY BUTTON"): player 2's state byte (HUD block +0x209, 0x231091) is 8 while they pin
+            // player 1. Mash every face button, fast, until they let go (player 1's own byte, 0x2303B9, is 8 when
+            // the bot pins them).
+            if (rdram && rdram[0x231091u] == 8u)
+            {
+                static double s_pinLog = 0.0;
+                if (now >= s_pinLog)
+                    std::fprintf(stderr, "[testbot] pinned: mashing\\n");
+                s_pinLog = now + 2.0;
+                static const uint16_t kMash[] = {kPadBtnCross, kPadBtnSquare, kPadBtnCircle, kPadBtnTriangle};
+                const double m = std::fmod(now, 0.24);
+                if (std::fmod(m, 0.06) < 0.03)
+                    state.buttons = static_cast<uint16_t>(state.buttons & ~kMash[static_cast<int>(m / 0.06) & 3]);
+                return;
+            }
             const float opponent = bar(0x230EA4u);
             static bool s_finisher = false;
-            const bool finisher = opponent < 0.05f; // only once the bar is empty ("in danger"): health recovers, so finishing early wastes the damage
+            // only once they're in danger: their health (P2 HUD block +0) is gone and only the recovery cap is left.
+            // (Health recovers, so finishing early wastes the damage.) The bar fraction alone hovers at 5-6% there.
+            const bool finisher = opponent < 0.05f || (rdram && bar(0x230E88u) <= 0.5f && bar(0x230E90u) > 0.5f);
             if (finisher != s_finisher)
             {
                 s_finisher = finisher;
@@ -182,57 +199,52 @@ if "testbot v16" not in s:
                 state.ry = 0x00; // the first 0.2 s: the flick that starts Blazin'
                 return;
             }
-            if (blazing)
+            // Walking up to the opponent (positions: HUD block +0x3AC x, +0x3B4 z; P2 is 0xCD8 on). Which stick
+            // direction is "towards" depends on the camera, so learn what each direction does and pick the best.
+            // True while still walking (farther than `stopAt`).
+            const float dx = bar(0x231234u) - bar(0x23055Cu), dz = bar(0x23123Cu) - bar(0x230564u);
+            const float dist = std::sqrt(dx * dx + dz * dz);
+            const auto walkTo = [&](float stopAt)
             {
-                // walk up to the opponent first (positions: HUD block +0x3AC x, +0x3B4 z; P2 is 0xCD8 on). Which
-                // stick direction is "towards" depends on the camera, so learn what each direction does and pick the best
-                const float dx = bar(0x231234u) - bar(0x23055Cu), dz = bar(0x23123Cu) - bar(0x230564u);
-                const float dist = std::sqrt(dx * dx + dz * dz);
                 static const uint16_t kWalk[] = {kPadBtnRight, kPadBtnUp, kPadBtnLeft, kPadBtnDown};
-                // which way each direction moves P1 on the floor (learnt while walking: the camera turns)
                 static float s_vx[4] = {0, 0, 0, 0}, s_vz[4] = {0, 0, 0, 0};
                 static bool s_known[4] = {false, false, false, false};
                 static uint32_t s_dir = 0;
                 static double s_stepAt = 0.0;
                 static float s_fromX = 0.0f, s_fromZ = 0.0f;
-                static double s_logAt = 0.0;
-                if (now >= s_logAt)
+                if (dist <= stopAt)
+                    return false;
+                const float px = bar(0x23055Cu), pz = bar(0x230564u);
+                if (now >= s_stepAt)
                 {
-                    s_logAt = now + 1.0;
-                    std::fprintf(stderr, "[testbot] blazin': distance %.1f, walking %u\\n", dist, s_dir);
-                }
-                if (dist > 7.0f)
-                {
-                    const float px = bar(0x23055Cu), pz = bar(0x230564u);
-                    if (now >= s_stepAt)
+                    if (s_stepAt > 0.0 && now - s_stepAt < 0.5)
                     {
-                        if (s_stepAt > 0.0 && now - s_stepAt < 0.5)
+                        const float mx = px - s_fromX, mz = pz - s_fromZ, m = std::sqrt(mx * mx + mz * mz);
+                        if (m > 0.5f && m < 5.0f) // (not a knock-back or a jump)
                         {
-                            const float mx = px - s_fromX, mz = pz - s_fromZ, m = std::sqrt(mx * mx + mz * mz);
-                            if (m > 0.5f && m < 5.0f) // (not a knock-back or a jump)
-                            {
-                                s_vx[s_dir] = mx / m;
-                                s_vz[s_dir] = mz / m;
-                                s_known[s_dir] = true;
-                            }
+                            s_vx[s_dir] = mx / m;
+                            s_vz[s_dir] = mz / m;
+                            s_known[s_dir] = true;
                         }
-                        // the direction that points most at the opponent; one not learnt yet is tried first
-                        uint32_t best = s_dir;
-                        float bestDot = -2.0f;
-                        for (uint32_t d = 0; d < 4u; ++d)
-                        {
-                            const float dot = s_known[d] ? (s_vx[d] * dx + s_vz[d] * dz) / dist : 2.0f;
-                            if (dot > bestDot) { bestDot = dot; best = d; }
-                        }
-                        s_dir = best;
-                        s_stepAt = now + 0.25;
-                        s_fromX = px;
-                        s_fromZ = pz;
                     }
-                    state.buttons = static_cast<uint16_t>(state.buttons & ~kWalk[s_dir]);
-                    return;
+                    // the direction that points most at the opponent; one not learnt yet is tried first
+                    uint32_t best = s_dir;
+                    float bestDot = -2.0f;
+                    for (uint32_t d = 0; d < 4u; ++d)
+                    {
+                        const float dot = s_known[d] ? (s_vx[d] * dx + s_vz[d] * dz) / dist : 2.0f;
+                        if (dot > bestDot) { bestDot = dot; best = d; }
+                    }
+                    s_dir = best;
+                    s_stepAt = now + 0.25;
+                    s_fromX = px;
+                    s_fromZ = pz;
                 }
-            }
+                state.buttons = static_cast<uint16_t>(state.buttons & ~kWalk[s_dir]);
+                return true;
+            };
+            if (blazing && walkTo(7.0f))
+                return;
             if (finisher)
             {
                 static const uint16_t kTowards[] = {kPadBtnRight, kPadBtnLeft, kPadBtnUp, kPadBtnDown};
@@ -258,20 +270,19 @@ if "testbot v16" not in s:
                 }
                 else
                 {
-                    // 2 s: knock down (grab, throw one way), taunt while they're down (momentum for Blazin'), walk
-                    // over to stand next to them (the way they were thrown, or back the other way every other
-                    // cycle), then pin (L1) while they're down and shaking
-                    static const uint16_t kAway[] = {kPadBtnLeft, kPadBtnRight, kPadBtnDown, kPadBtnUp};
-                    const int c = static_cast<int>(now / 2.0);
-                    const double u = now - c * 2.0;
-                    const uint32_t di = static_cast<uint32_t>(c / 2) % 4u;
-                    const uint16_t dir = kTowards[di];
-                    const uint16_t walk = (c % 2) ? kAway[di] : dir;
+                    // 3 s: knock down (grab, throw), let them land, then walk up to them and pin (L1, pressed again
+                    // and again) while they're down and shaking
+                    const double u = std::fmod(now, 3.0);
+                    const uint16_t dir = kTowards[static_cast<uint32_t>(now / 3.0) % 4u];
                     if (u < 0.08) press = kPadBtnCross;
                     else if (u >= 0.2 && u < 0.28) press = static_cast<uint16_t>(dir | kPadBtnTriangle);
-                    else if (u >= 0.5 && u < 0.65) state.ry = 0x00;
-                    else if (u >= 0.75 && u < 1.05) press = walk;
-                    else if (u >= 1.1 && u < 1.95 && std::fmod(u - 1.1, 0.2) < 0.08) press = kPadBtnL1;
+                    else if (u >= 1.0)
+                    {
+                        if (walkTo(5.0f))
+                            return;
+                        if (std::fmod(u, 0.2) < 0.08)
+                            press = kPadBtnL1;
+                    }
                 }
                 state.buttons = static_cast<uint16_t>(state.buttons & ~press);
                 return;

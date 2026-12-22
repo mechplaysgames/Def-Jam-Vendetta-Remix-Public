@@ -2,8 +2,8 @@ DEF JAM VENDETTA FOR WINDOWS - EARLY TEST BUILD
 ===============================================
 
 Def Jam Vendetta (PlayStation 2, USA, SLUS-20639) recompiled to run natively,
-with no emulator. This is the first Windows test build. It has been run under
-Proton on Linux, but not yet on a real Windows PC: you may be the first.
+with no emulator. The Windows version is experimental. We have run it under Proton
+on Linux, but not yet on a real Windows PC.
 
 You need your own copy of the game disc. None of the game's files are included.
 

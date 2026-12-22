@@ -178,6 +178,25 @@ stayed at 57-60 fps, the game at 55-60 vsyncs a second, with 26 short audio unde
 once a second the card's time per shown frame (GL_TIME_ELAPSED between presents, so it includes idle time), the
 free video memory and evictions on NVIDIA, and the queue waits.
 
+### `vsprintf` with no format
+
+The game's print-style text helper at 0x1586C0 (and its twin at 0x1587A0) formats into a stack buffer with
+`vsprintf` and then walks the result a character at a time; some callers (0x152410, 0x1641AC, 0x16BA50, seen around
+the memory card checks) pass no format. On a PS2 the format is then read from address 0, which holds a 0 byte, so
+the result is an empty string. The runtime's `vsprintf` used to refuse and leave the buffer untouched, so the game
+walked stale stack bytes (and logged "vsprintf error ... Format: 0x0" a few hundred times per session). It now
+writes an empty string and logs that once (`LibC.cpp`, in `patches/ps2recomp-djv.patch`).
+
+### Where the "PS2 blur" went (`PS2X_GPU_COPYLOG`)
+
+The classic soft PS2 picture has two causes in this game, and both are already handled. The game draws each frame
+640x224 (half height) for a line-doubling display; the GPU renderer draws twice as tall (see `PS2X_GPU_YMUL`). And it
+draws alternate frames half a line apart (screen offset 1936 and 1936.5 lines, an interlacing trick); the renderer
+uses whole-line offsets, so every frame lands in the same place. The game never copies or blends its finished picture
+(so there is no "merge circuit" blur to switch off): it draws straight into one of two buffers (0x0 and 0x40) and
+shows it. `PS2X_GPU_COPYLOG=1` logs, once each, every kind of draw that reads a picture the GPU drew, and every screen
+offset each drawn surface is used with; that is how this was checked.
+
 ### Sharper text and HUD (`PS2X_GPU_TEXSMOOTH`)
 
 Text and HUD art are small point-sampled textures; at 5x every font pixel was a 5-6 pixel block. For point-sampled
@@ -489,6 +508,10 @@ H.264 SEI code does not link without it). Result, checked 2026-12-02: both progr
 `libm.so.6`, newest symbol `GLIBC_2.35`; the game ran 150 s on Bazzite and played the re-made H.264 movies.
 The graphics and X11 libraries are opened at run time by GLFW. Work files are in `~/.cache/djv-portable`
 (FFmpeg cannot be built in a path with spaces); output is `release/portable/`. Not yet run on any other system.
+
+`bash tools/portable/package_linux.sh` then writes `release/defjam-vendetta-linux-x86_64.tar.gz`: the committed
+files plus those two programs at their paths, in a `DefJamVendetta` folder. It stops if the working tree has
+uncommitted changes or if the launcher was built with another version number than the source has.
 
 ## Iterating
 - `project/config.toml` — working config: analyzer output + 1,633 pointer-reached entry points

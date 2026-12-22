@@ -1791,6 +1791,33 @@ index f6f3e41..be414cd 100644
 +        runtime->eeScheduler().queueInvocation(std::move(invocation));
 +    }
 +}
+diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
+index 743ede1..ef7137c 100644
+--- a/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
++++ b/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
+@@ -1209,10 +1209,18 @@ namespace ps2_stubs
+         }
+         else
+         {
+-            std::cerr << "vsprintf error: Invalid address provided."
+-                      << " Dest: 0x" << std::hex << str_addr
+-                      << ", Format: 0x" << format_addr << std::dec
+-                      << std::endl;
++            // No format (Def Jam Vendetta's text helper at 0x1586C0 is called with none on some screens). On a PS2
++            // the format would be read from address 0, which holds a 0 byte: an empty string. Write that, so the
++            // caller does not go on to read whatever was left in its buffer. Logged once.
++            static bool s_logged = false;
++            if (!s_logged)
++            {
++                s_logged = true;
++                std::cerr << "vsprintf: no format given (dest 0x" << std::hex << str_addr << std::dec
++                          << "); treated as an empty string, as on a PS2 (logged once)" << std::endl;
++            }
++            const uint8_t nul = 0;
++            ret = writeGuestBytes(rdram, runtime, str_addr, &nul, 1u) ? 0 : -1;
+         }
+ 
+         setReturnS32(ctx, ret);
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
 index 44eaef4..f4e4c7a 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/MPEG.cpp
@@ -2690,7 +2717,7 @@ index 564d873..5b12b7c 100644
          }
          setReturnS32(ctx, 0);
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
-index b9551a3..c7c91ee 100644
+index b9551a3..de0425e 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
 @@ -1,6 +1,199 @@
@@ -2889,7 +2916,7 @@ index b9551a3..c7c91ee 100644
 +extern std::atomic<bool> g_ps2xInFight; // gs_gpu_renderer.cpp: a fight is on screen
 +std::atomic<int> g_ps2xCheats{0}; // the in-game menu's Cheats page (cheats_patch.py): 1 unlock all, 2 health, 4 momentum, 8 story select, 16 training numbers, 32 player 2 health
 +std::atomic<float> g_ps2xTraining[8]; // training overlay: player 1 health, maximum, cap, momentum, then the same for player 2
-+std::atomic<int> g_ps2xFight[4]; // achievements: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state (2 on)
++std::atomic<int> g_ps2xFight[6]; // achievements and stats: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state (2 on), player 1 and player 2 pinning (8)
  namespace ps2_stubs
  {
      namespace
@@ -2903,7 +2930,7 @@ index b9551a3..c7c91ee 100644
              for (int i = 0; i < 4; ++i)
              {
                  if (IsGamepadAvailable(i))
-@@ -156,6 +352,433 @@ namespace ps2_stubs
+@@ -156,6 +352,447 @@ namespace ps2_stubs
              setButton(state, kPadBtnStart, IsGamepadButtonDown(gamepad, GAMEPAD_BUTTON_MIDDLE_RIGHT));
          }
  
@@ -2934,7 +2961,7 @@ index b9551a3..c7c91ee 100644
 +        }
 +
 +        // PS2X_TEST_BOT=1 and claude_ctl/bot.txt "1": a button-mashing test player on the first pad (testbot_patch.py,
-+        // testbot v16). Def Jam Vendetta's pad: Square strike, X grapple (held: hard grapple), Triangle + direction
++        // testbot v19). Def Jam Vendetta's pad: Square strike, X grapple (held: hard grapple), Triangle + direction
 +        // throw while grappling, L1 pin or dodge, R1 block, right stick blaze.
 +        // PS2X_TEST_POKE=1: claude_ctl/poke.txt holds "<hex address> <b|w|f> <value>" lines, written into EE RAM at
 +        // every pad read while they are in the file (test tool, for finding what a memory value does)
@@ -3019,9 +3046,26 @@ index b9551a3..c7c91ee 100644
 +                    std::memcpy(&f, rdram + addr, sizeof(f));
 +                return std::isfinite(f) ? f : 1.0f;
 +            };
++            // Being pinned ("TAP ANY BUTTON"): player 2's state byte (HUD block +0x209, 0x231091) is 8 while they pin
++            // player 1. Mash every face button, fast, until they let go (player 1's own byte, 0x2303B9, is 8 when
++            // the bot pins them).
++            if (rdram && rdram[0x231091u] == 8u)
++            {
++                static double s_pinLog = 0.0;
++                if (now >= s_pinLog)
++                    std::fprintf(stderr, "[testbot] pinned: mashing\n");
++                s_pinLog = now + 2.0;
++                static const uint16_t kMash[] = {kPadBtnCross, kPadBtnSquare, kPadBtnCircle, kPadBtnTriangle};
++                const double m = std::fmod(now, 0.24);
++                if (std::fmod(m, 0.06) < 0.03)
++                    state.buttons = static_cast<uint16_t>(state.buttons & ~kMash[static_cast<int>(m / 0.06) & 3]);
++                return;
++            }
 +            const float opponent = bar(0x230EA4u);
 +            static bool s_finisher = false;
-+            const bool finisher = opponent < 0.05f; // only once the bar is empty ("in danger"): health recovers, so finishing early wastes the damage
++            // only once they're in danger: their health (P2 HUD block +0) is gone and only the recovery cap is left.
++            // (Health recovers, so finishing early wastes the damage.) The bar fraction alone hovers at 5-6% there.
++            const bool finisher = opponent < 0.05f || (rdram && bar(0x230E88u) <= 0.5f && bar(0x230E90u) > 0.5f);
 +            if (finisher != s_finisher)
 +            {
 +                s_finisher = finisher;
@@ -3084,57 +3128,52 @@ index b9551a3..c7c91ee 100644
 +                state.ry = 0x00; // the first 0.2 s: the flick that starts Blazin'
 +                return;
 +            }
-+            if (blazing)
++            // Walking up to the opponent (positions: HUD block +0x3AC x, +0x3B4 z; P2 is 0xCD8 on). Which stick
++            // direction is "towards" depends on the camera, so learn what each direction does and pick the best.
++            // True while still walking (farther than `stopAt`).
++            const float dx = bar(0x231234u) - bar(0x23055Cu), dz = bar(0x23123Cu) - bar(0x230564u);
++            const float dist = std::sqrt(dx * dx + dz * dz);
++            const auto walkTo = [&](float stopAt)
 +            {
-+                // walk up to the opponent first (positions: HUD block +0x3AC x, +0x3B4 z; P2 is 0xCD8 on). Which
-+                // stick direction is "towards" depends on the camera, so learn what each direction does and pick the best
-+                const float dx = bar(0x231234u) - bar(0x23055Cu), dz = bar(0x23123Cu) - bar(0x230564u);
-+                const float dist = std::sqrt(dx * dx + dz * dz);
 +                static const uint16_t kWalk[] = {kPadBtnRight, kPadBtnUp, kPadBtnLeft, kPadBtnDown};
-+                // which way each direction moves P1 on the floor (learnt while walking: the camera turns)
 +                static float s_vx[4] = {0, 0, 0, 0}, s_vz[4] = {0, 0, 0, 0};
 +                static bool s_known[4] = {false, false, false, false};
 +                static uint32_t s_dir = 0;
 +                static double s_stepAt = 0.0;
 +                static float s_fromX = 0.0f, s_fromZ = 0.0f;
-+                static double s_logAt = 0.0;
-+                if (now >= s_logAt)
++                if (dist <= stopAt)
++                    return false;
++                const float px = bar(0x23055Cu), pz = bar(0x230564u);
++                if (now >= s_stepAt)
 +                {
-+                    s_logAt = now + 1.0;
-+                    std::fprintf(stderr, "[testbot] blazin': distance %.1f, walking %u\n", dist, s_dir);
-+                }
-+                if (dist > 7.0f)
-+                {
-+                    const float px = bar(0x23055Cu), pz = bar(0x230564u);
-+                    if (now >= s_stepAt)
++                    if (s_stepAt > 0.0 && now - s_stepAt < 0.5)
 +                    {
-+                        if (s_stepAt > 0.0 && now - s_stepAt < 0.5)
++                        const float mx = px - s_fromX, mz = pz - s_fromZ, m = std::sqrt(mx * mx + mz * mz);
++                        if (m > 0.5f && m < 5.0f) // (not a knock-back or a jump)
 +                        {
-+                            const float mx = px - s_fromX, mz = pz - s_fromZ, m = std::sqrt(mx * mx + mz * mz);
-+                            if (m > 0.5f && m < 5.0f) // (not a knock-back or a jump)
-+                            {
-+                                s_vx[s_dir] = mx / m;
-+                                s_vz[s_dir] = mz / m;
-+                                s_known[s_dir] = true;
-+                            }
++                            s_vx[s_dir] = mx / m;
++                            s_vz[s_dir] = mz / m;
++                            s_known[s_dir] = true;
 +                        }
-+                        // the direction that points most at the opponent; one not learnt yet is tried first
-+                        uint32_t best = s_dir;
-+                        float bestDot = -2.0f;
-+                        for (uint32_t d = 0; d < 4u; ++d)
-+                        {
-+                            const float dot = s_known[d] ? (s_vx[d] * dx + s_vz[d] * dz) / dist : 2.0f;
-+                            if (dot > bestDot) { bestDot = dot; best = d; }
-+                        }
-+                        s_dir = best;
-+                        s_stepAt = now + 0.25;
-+                        s_fromX = px;
-+                        s_fromZ = pz;
 +                    }
-+                    state.buttons = static_cast<uint16_t>(state.buttons & ~kWalk[s_dir]);
-+                    return;
++                    // the direction that points most at the opponent; one not learnt yet is tried first
++                    uint32_t best = s_dir;
++                    float bestDot = -2.0f;
++                    for (uint32_t d = 0; d < 4u; ++d)
++                    {
++                        const float dot = s_known[d] ? (s_vx[d] * dx + s_vz[d] * dz) / dist : 2.0f;
++                        if (dot > bestDot) { bestDot = dot; best = d; }
++                    }
++                    s_dir = best;
++                    s_stepAt = now + 0.25;
++                    s_fromX = px;
++                    s_fromZ = pz;
 +                }
-+            }
++                state.buttons = static_cast<uint16_t>(state.buttons & ~kWalk[s_dir]);
++                return true;
++            };
++            if (blazing && walkTo(7.0f))
++                return;
 +            if (finisher)
 +            {
 +                static const uint16_t kTowards[] = {kPadBtnRight, kPadBtnLeft, kPadBtnUp, kPadBtnDown};
@@ -3160,20 +3199,19 @@ index b9551a3..c7c91ee 100644
 +                }
 +                else
 +                {
-+                    // 2 s: knock down (grab, throw one way), taunt while they're down (momentum for Blazin'), walk
-+                    // over to stand next to them (the way they were thrown, or back the other way every other
-+                    // cycle), then pin (L1) while they're down and shaking
-+                    static const uint16_t kAway[] = {kPadBtnLeft, kPadBtnRight, kPadBtnDown, kPadBtnUp};
-+                    const int c = static_cast<int>(now / 2.0);
-+                    const double u = now - c * 2.0;
-+                    const uint32_t di = static_cast<uint32_t>(c / 2) % 4u;
-+                    const uint16_t dir = kTowards[di];
-+                    const uint16_t walk = (c % 2) ? kAway[di] : dir;
++                    // 3 s: knock down (grab, throw), let them land, then walk up to them and pin (L1, pressed again
++                    // and again) while they're down and shaking
++                    const double u = std::fmod(now, 3.0);
++                    const uint16_t dir = kTowards[static_cast<uint32_t>(now / 3.0) % 4u];
 +                    if (u < 0.08) press = kPadBtnCross;
 +                    else if (u >= 0.2 && u < 0.28) press = static_cast<uint16_t>(dir | kPadBtnTriangle);
-+                    else if (u >= 0.5 && u < 0.65) state.ry = 0x00;
-+                    else if (u >= 0.75 && u < 1.05) press = walk;
-+                    else if (u >= 1.1 && u < 1.95 && std::fmod(u - 1.1, 0.2) < 0.08) press = kPadBtnL1;
++                    else if (u >= 1.0)
++                    {
++                        if (walkTo(5.0f))
++                            return;
++                        if (std::fmod(u, 0.2) < 0.08)
++                            press = kPadBtnL1;
++                    }
 +                }
 +                state.buttons = static_cast<uint16_t>(state.buttons & ~press);
 +                return;
@@ -3226,7 +3264,7 @@ index b9551a3..c7c91ee 100644
 +            state.buttons = static_cast<uint16_t>(state.buttons & ~press);
 +        }
 +
-+        // The in-game menu's cheats (cheats_patch.py, cheats v4), written into the game's memory once a frame, and the
++        // The in-game menu's cheats (cheats_patch.py, cheats v5), written into the game's memory once a frame, and the
 +        // fighters' numbers, published every frame for the training overlay and the achievements. HUD blocks: player 1 at 0x2301B0, player 2 at 0x230E88;
 +        // +0 health, +4 maximum, +8 the cap health recovers to, +0x10 momentum (0..100); floats.
 +        void applyCheats(uint8_t *rdram)
@@ -3271,6 +3309,9 @@ index b9551a3..c7c91ee 100644
 +                g_ps2xFight[1].store(ids[1], std::memory_order_relaxed);
 +                g_ps2xFight[2].store(type, std::memory_order_relaxed);
 +                g_ps2xFight[3].store(rdram[0x2303CBu], std::memory_order_relaxed);
++                // each side's state byte (HUD block +0x209): 8 while that fighter is pinning the other
++                g_ps2xFight[4].store(rdram[0x2303B9u], std::memory_order_relaxed);
++                g_ps2xFight[5].store(rdram[0x231091u], std::memory_order_relaxed);
 +            }
 +        }
 +
@@ -3337,7 +3378,7 @@ index b9551a3..c7c91ee 100644
          void applyKeyboardState(PadInputState &state, bool allowAnalog)
          {
              if (!IsWindowReady())
-@@ -263,7 +886,7 @@ namespace ps2_stubs
+@@ -263,7 +900,7 @@ namespace ps2_stubs
          void fillPadStatus(uint8_t *data, const PadInputState &state, const PadPortState &portState)
          {
              std::memset(data, 0, 32);
@@ -3346,7 +3387,7 @@ index b9551a3..c7c91ee 100644
              data[2] = static_cast<uint8_t>(state.buttons & 0xFFu);
              data[3] = static_cast<uint8_t>((state.buttons >> 8) & 0xFFu);
              data[4] = state.rx;
-@@ -291,6 +914,8 @@ namespace ps2_stubs
+@@ -291,6 +928,8 @@ namespace ps2_stubs
                  return false;
              }
  
@@ -3355,7 +3396,7 @@ index b9551a3..c7c91ee 100644
              PadPortState portState;
              {
                  std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -326,11 +951,19 @@ namespace ps2_stubs
+@@ -326,11 +965,19 @@ namespace ps2_stubs
                      state.ly = backendData[7];
                      usedBackend = true;
                  }
@@ -3376,7 +3417,7 @@ index b9551a3..c7c91ee 100644
              }
  
              fillPadStatus(outData, state, portState);
-@@ -360,6 +993,7 @@ namespace ps2_stubs
+@@ -360,6 +1007,7 @@ namespace ps2_stubs
  
      void scePadEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3384,7 +3425,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          {
-@@ -371,6 +1005,7 @@ namespace ps2_stubs
+@@ -371,6 +1019,7 @@ namespace ps2_stubs
  
      void scePadEnterPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3392,7 +3433,7 @@ index b9551a3..c7c91ee 100644
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
          PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
-@@ -389,6 +1024,7 @@ namespace ps2_stubs
+@@ -389,6 +1038,7 @@ namespace ps2_stubs
  
      void scePadExitPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3400,7 +3441,7 @@ index b9551a3..c7c91ee 100644
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
          PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
-@@ -407,6 +1043,7 @@ namespace ps2_stubs
+@@ -407,6 +1057,7 @@ namespace ps2_stubs
  
      void scePadGetButtonMask(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3408,7 +3449,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -418,6 +1055,7 @@ namespace ps2_stubs
+@@ -418,6 +1069,7 @@ namespace ps2_stubs
  
      void scePadGetDmaStr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3416,7 +3457,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -429,6 +1067,7 @@ namespace ps2_stubs
+@@ -429,6 +1081,7 @@ namespace ps2_stubs
  
      void scePadGetFrameCount(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3424,7 +3465,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          static std::atomic<uint32_t> frameCount{0};
-@@ -437,6 +1076,7 @@ namespace ps2_stubs
+@@ -437,6 +1090,7 @@ namespace ps2_stubs
  
      void scePadGetModVersion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3432,7 +3473,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          // Arbitrary non-zero module version.
-@@ -445,6 +1085,7 @@ namespace ps2_stubs
+@@ -445,6 +1099,7 @@ namespace ps2_stubs
  
      void scePadGetPortMax(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3440,7 +3481,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          setReturnS32(ctx, 2);
-@@ -452,6 +1093,7 @@ namespace ps2_stubs
+@@ -452,6 +1107,7 @@ namespace ps2_stubs
  
      void scePadGetReqState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3448,7 +3489,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -462,6 +1104,7 @@ namespace ps2_stubs
+@@ -462,6 +1118,7 @@ namespace ps2_stubs
  
      void scePadGetSlotMax(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3456,7 +3497,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          // Most games use one slot unless multitap is active.
-@@ -470,13 +1113,14 @@ namespace ps2_stubs
+@@ -470,13 +1127,14 @@ namespace ps2_stubs
  
      void scePadGetState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3472,7 +3513,7 @@ index b9551a3..c7c91ee 100644
          {
              if (portState->transientState != 0u)
              {
-@@ -493,6 +1137,7 @@ namespace ps2_stubs
+@@ -493,6 +1151,7 @@ namespace ps2_stubs
  
      void scePadInfoAct(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3480,7 +3521,7 @@ index b9551a3..c7c91ee 100644
          const int32_t act = static_cast<int32_t>(getRegU32(ctx, 6));
          std::lock_guard<std::mutex> lock(g_padStateMutex);
          const PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
-@@ -513,6 +1158,7 @@ namespace ps2_stubs
+@@ -513,6 +1172,7 @@ namespace ps2_stubs
  
      void scePadInfoComb(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3488,7 +3529,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          // No combined modes reported.
-@@ -521,6 +1167,7 @@ namespace ps2_stubs
+@@ -521,6 +1181,7 @@ namespace ps2_stubs
  
      void scePadInfoMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3496,7 +3537,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
  
-@@ -569,6 +1216,7 @@ namespace ps2_stubs
+@@ -569,6 +1230,7 @@ namespace ps2_stubs
  
      void scePadInfoPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3504,7 +3545,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -579,6 +1227,7 @@ namespace ps2_stubs
+@@ -579,6 +1241,7 @@ namespace ps2_stubs
  
      void scePadInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3512,7 +3553,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          {
-@@ -590,11 +1239,13 @@ namespace ps2_stubs
+@@ -590,11 +1253,13 @@ namespace ps2_stubs
  
      void scePadInit2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3526,7 +3567,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -615,6 +1266,7 @@ namespace ps2_stubs
+@@ -615,6 +1280,7 @@ namespace ps2_stubs
  
      void scePadPortOpen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3534,7 +3575,7 @@ index b9551a3..c7c91ee 100644
          (void)runtime;
          const uint32_t dmaAddr = getRegU32(ctx, 6);
          uint8_t *dmaStr = getMemPtr(rdram, dmaAddr);
-@@ -645,6 +1297,8 @@ namespace ps2_stubs
+@@ -645,6 +1311,8 @@ namespace ps2_stubs
      void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
          const int port = static_cast<int>(getRegU32(ctx, 4));
@@ -3543,7 +3584,7 @@ index b9551a3..c7c91ee 100644
          const int slot = static_cast<int>(getRegU32(ctx, 5));
          const uint32_t dataAddr = getRegU32(ctx, 6);
          uint8_t *data = getMemPtr(rdram, dataAddr);
-@@ -682,11 +1336,21 @@ namespace ps2_stubs
+@@ -682,11 +1350,21 @@ namespace ps2_stubs
              }
          });
  
@@ -3565,7 +3606,7 @@ index b9551a3..c7c91ee 100644
          (void)runtime;
          const uint32_t state = getRegU32(ctx, 4);
          const uint32_t strAddr = getRegU32(ctx, 5);
-@@ -703,22 +1367,49 @@ namespace ps2_stubs
+@@ -703,22 +1381,49 @@ namespace ps2_stubs
          setReturnS32(ctx, 0);
      }
  
@@ -3617,7 +3658,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -735,6 +1426,7 @@ namespace ps2_stubs
+@@ -735,6 +1440,7 @@ namespace ps2_stubs
  
      void scePadSetMainMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3625,7 +3666,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -754,6 +1446,7 @@ namespace ps2_stubs
+@@ -754,6 +1460,7 @@ namespace ps2_stubs
  
      void scePadSetReqState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3633,7 +3674,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -769,6 +1462,7 @@ namespace ps2_stubs
+@@ -769,6 +1476,7 @@ namespace ps2_stubs
  
      void scePadSetVrefParam(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3641,7 +3682,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          setReturnS32(ctx, 1);
-@@ -776,6 +1470,7 @@ namespace ps2_stubs
+@@ -776,6 +1484,7 @@ namespace ps2_stubs
  
      void scePadSetWarningLevel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3649,7 +3690,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          setReturnS32(ctx, 0);
-@@ -783,6 +1478,7 @@ namespace ps2_stubs
+@@ -783,6 +1492,7 @@ namespace ps2_stubs
  
      void scePadStateIntToStr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3657,7 +3698,7 @@ index b9551a3..c7c91ee 100644
          (void)runtime;
          const uint32_t state = getRegU32(ctx, 4);
          const uint32_t strAddr = getRegU32(ctx, 5);
-@@ -818,6 +1514,7 @@ namespace ps2_stubs
+@@ -818,6 +1528,7 @@ namespace ps2_stubs
  
      void scePad2Init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3665,7 +3706,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          {
-@@ -833,11 +1530,13 @@ namespace ps2_stubs
+@@ -833,11 +1544,13 @@ namespace ps2_stubs
  
      void scePad2End(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3679,7 +3720,7 @@ index b9551a3..c7c91ee 100644
          (void)runtime;
          // scePad2SocketParam: { int option; int port; int slot; int number; }
          const uint32_t paramAddr = getRegU32(ctx, 4);
-@@ -881,6 +1580,7 @@ namespace ps2_stubs
+@@ -881,6 +1594,7 @@ namespace ps2_stubs
  
      void scePad2DeleteSocket(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3687,7 +3728,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          const uint32_t index = getRegU32(ctx, 4);
-@@ -896,6 +1596,7 @@ namespace ps2_stubs
+@@ -896,6 +1610,7 @@ namespace ps2_stubs
  
      void scePad2GetState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3695,7 +3736,7 @@ index b9551a3..c7c91ee 100644
          (void)rdram;
          (void)runtime;
          const uint32_t index = getRegU32(ctx, 4);
-@@ -906,6 +1607,7 @@ namespace ps2_stubs
+@@ -906,6 +1621,7 @@ namespace ps2_stubs
  
      void scePad2GetButtonProfile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3703,7 +3744,7 @@ index b9551a3..c7c91ee 100644
          (void)runtime;
          const uint32_t index = getRegU32(ctx, 4);
          uint8_t *profile = getMemPtr(rdram, getRegU32(ctx, 5));
-@@ -923,6 +1625,7 @@ namespace ps2_stubs
+@@ -923,6 +1639,7 @@ namespace ps2_stubs
  
      void scePad2Read(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -5156,7 +5197,7 @@ index 0000000..c70212f
 +void ps2xRumbleEnable(bool on) { ps2xRumbleSetLevel(on ? 3 : 0); }
 +bool ps2xRumbleEnabled() { return enabled(); }
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..a1406e5 100644
+index e60e0ba..ff9bc9c 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
 @@ -25,11 +25,201 @@
@@ -6346,7 +6387,7 @@ index e60e0ba..a1406e5 100644
          {
              RUNTIME_LOG("[run] window close requested, breaking out of loop");
              requestStop();
-@@ -2584,8 +3614,1498 @@ void PS2Runtime::run()
+@@ -2584,8 +3614,1716 @@ void PS2Runtime::run()
          m_debugUiShutdownCallback(*this, m_debugUiUserData);
          m_debugUiInitialized = false;
      }
@@ -6434,7 +6475,7 @@ index e60e0ba..a1406e5 100644
 +extern std::atomic<int> g_ps2xCheats; // Pad.cpp (cheats_patch.py), a bit mask: 1 unlock all, 2 health, 4 momentum, 8 story select,
 +                                      // 16 training numbers, 32 player 2 health
 +extern std::atomic<float> g_ps2xTraining[8]; // Pad.cpp: player 1 health, maximum, cap, momentum, then player 2's
-+extern std::atomic<int> g_ps2xFight[4];      // Pad.cpp: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state
++extern std::atomic<int> g_ps2xFight[6];      // Pad.cpp: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state, P1 / P2 pinning (8)
 +extern std::atomic<bool> g_ps2xInFight;      // gs_gpu_renderer.cpp: the fight HUD is on screen (told apart in 16:9)
 +void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now);
 +
@@ -6470,7 +6511,7 @@ index e60e0ba..a1406e5 100644
 +    }
 +
 +    enum Ps2xMenuItem { MiResume, MiDisplay, MiSharpen, MiMusicVol, MiSfxVol, MiSfx, MiResolution, MiAspect, MiHdTex, MiHdMovies, MiSmooth, MiPrompts,
-+                        MiControls, MiCheats, MiAchievements, MiRumble, MiFps, MiFocusPause, MiSkipIntro, MiRestart, MiQuit, MiCount };
++                        MiControls, MiCheats, MiAchievements, MiRumble, MiFps, MiRecording, MiFocusPause, MiSkipIntro, MiRestart, MiQuit, MiCount };
 +
 +    struct Ps2xMenuValues
 +    {
@@ -6489,6 +6530,7 @@ index e60e0ba..a1406e5 100644
 +        int sharp = 3, sfx = 0;
 +        int musicVol = 100, sfxVol = 100;                    // percent, steps of 10
 +        bool fps = false, focusPause = true, skipIntro = false;
++        bool recording = false; // RECORDING MODE: nothing of ours on screen (FPS counter, pop-ups, notes, mouse)
 +        bool focusPaused = false;                            // paused because the window is in the background
 +        Ps2xMenuValues now, started; // `started`: what the running game was started with
 +        // FPS counter and the screenshot note (drawn whether or not the panel is open)
@@ -6586,12 +6628,17 @@ index e60e0ba..a1406e5 100644
 +
 +    void ps2xMenuBackupSaves()
 +    {
++        // not in automated test runs (their own memory card, or a scripted panel): they would push the player's real
++        // backups out of the last 5
++        if (std::getenv("PS2X_MC_ROOT") || std::getenv("PS2X_MENU_TEST"))
++            return;
 +        namespace fs = std::filesystem;
 +        std::error_code ec;
++        std::error_code q; // questions ("is it there?"): a "no" is not a failure, unlike `ec` for the copying
 +        const fs::path cards = "disc";
 +        bool any = false;
 +        for (const char *card : {"mc0", "mc1"})
-+            if (fs::is_directory(cards / card, ec) && !fs::is_empty(cards / card, ec))
++            if (fs::is_directory(cards / card, q) && !fs::is_empty(cards / card, q))
 +                any = true;
 +        if (!any)
 +            return;
@@ -6605,8 +6652,8 @@ index e60e0ba..a1406e5 100644
 +        {
 +            bool same = true;
 +            for (const char *card : {"mc0", "mc1"})
-+                if (fs::exists(cards / card, ec) || fs::exists(old.back() / card, ec))
-+                    same = same && fs::exists(cards / card, ec) && fs::exists(old.back() / card, ec) &&
++                if (fs::exists(cards / card, q) || fs::exists(old.back() / card, q))
++                    same = same && fs::exists(cards / card, q) && fs::exists(old.back() / card, q) &&
 +                           ps2xSameTree(cards / card, old.back() / card);
 +            if (same)
 +                return; // nothing changed since the last backup
@@ -6623,7 +6670,7 @@ index e60e0ba..a1406e5 100644
 +        const fs::path dest = root / stamp;
 +        fs::create_directories(dest, ec);
 +        for (const char *card : {"mc0", "mc1"})
-+            if (fs::is_directory(cards / card, ec))
++            if (fs::is_directory(cards / card, q) && !ec)
 +                fs::copy(cards / card, dest / card, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
 +        if (ec)
 +        {
@@ -6644,6 +6691,10 @@ index e60e0ba..a1406e5 100644
 +    // cannot push older save backups out.
 +    void ps2xMenuBackupSettings()
 +    {
++        // not in automated test runs (their own memory card, or a scripted panel): they would push the player's real
++        // backups out of the last 5
++        if (std::getenv("PS2X_MC_ROOT") || std::getenv("PS2X_MENU_TEST"))
++            return;
 +        namespace fs = std::filesystem;
 +        std::error_code ec;
 +        static const char *kFiles[] = {"launcher.cfg", "controls.cfg", "achievements.cfg"};
@@ -6656,8 +6707,9 @@ index e60e0ba..a1406e5 100644
 +            return true;
 +        };
 +        bool any = false;
++        std::error_code q; // questions ("is it there?"): a "no" is not a failure, unlike `ec` for the copying
 +        for (const char *f : kFiles)
-+            any = any || fs::is_regular_file(f, ec);
++            any = any || fs::is_regular_file(f, q);
 +        if (!any)
 +            return;
 +        const fs::path root = "settings_backup";
@@ -6690,7 +6742,7 @@ index e60e0ba..a1406e5 100644
 +        const fs::path dest = root / stamp;
 +        fs::create_directories(dest, ec);
 +        for (const char *f : kFiles)
-+            if (fs::is_regular_file(f, ec))
++            if (fs::is_regular_file(f, q) && !ec)
 +                fs::copy_file(f, dest / f, fs::copy_options::overwrite_existing, ec);
 +        if (ec)
 +        {
@@ -6744,6 +6796,7 @@ index e60e0ba..a1406e5 100644
 +        g_ps2xVolSfx.store(m.sfxVol, std::memory_order_relaxed);
 +        m.fps = !ps2xMenuEnvOff("PS2X_FPS_COUNTER") && std::getenv("PS2X_FPS_COUNTER") != nullptr;
 +        m.focusPause = !ps2xMenuEnvOff("PS2X_FOCUS_PAUSE");
++        m.recording = std::getenv("PS2X_RECORDING") != nullptr && !ps2xMenuEnvOff("PS2X_RECORDING");
 +        m.skipIntro = !ps2xMenuEnvOff("PS2X_SKIP_INTRO") && std::getenv("PS2X_SKIP_INTRO") != nullptr;
 +        ps2xMenuBackupSaves();
 +        ps2xMenuBackupSettings();
@@ -6800,6 +6853,7 @@ index e60e0ba..a1406e5 100644
 +        set("sfxvol", m.sfxVol);
 +        set("fps", m.fps ? 1 : 0);
 +        set("focuspause", m.focusPause ? 1 : 0);
++        set("recording", m.recording ? 1 : 0);
 +        set("skipintro", m.skipIntro ? 1 : 0);
 +        std::ofstream out("launcher.cfg", std::ios::trunc);
 +        for (const auto &kv : lines)
@@ -6825,6 +6879,7 @@ index e60e0ba..a1406e5 100644
 +        setenv("PS2X_VOL_SFX", std::to_string(m.sfxVol).c_str(), 1);
 +        setenv("PS2X_FPS_COUNTER", m.fps ? "1" : "0", 1);
 +        setenv("PS2X_FOCUS_PAUSE", m.focusPause ? "1" : "0", 1);
++        setenv("PS2X_RECORDING", m.recording ? "1" : "0", 1);
 +        setenv("PS2X_SKIP_INTRO", m.skipIntro ? "1" : "0", 1);
 +        unsetenv("PS2X_MENU_TEST");
 +        unsetenv("PS2X_TEX_DUMP"); // capture is for one run only
@@ -6937,6 +6992,8 @@ index e60e0ba..a1406e5 100644
 +    };
 +    // fighter IDs: the game's fighter table at 0x27E100 (a few fighters have more than one entry, for outfits)
 +    const Ps2xAchievement kPs2xAchievements[] = {
++        {"story_drake", "DRAKE DROPPED", "Beat Drake in Story mode.", 14, 14},
++        {"story_steel", "STEEL BENT", "Beat Steel in Story mode.", 13, 13},
 +        {"story_dmob", "D-MOB'S DOWN", "Beat D-Mob in Story mode.", 35, 36},
 +        {"story_pockets", "PICKED POCKETS", "Beat Pockets in Story mode.", 28, 28},
 +        {"story_snowman", "MELTED", "Beat Snowman in Story mode.", 29, 29},
@@ -6951,13 +7008,14 @@ index e60e0ba..a1406e5 100644
 +        {"story_capone", "CAPONE CAUGHT", "Beat Capone in Story mode.", 45, 45},
 +        {"story_ghostface", "GHOST BUSTED", "Beat Ghostface Killah in Story mode.", 46, 46},
 +        {"story_scarface", "FACE OFF", "Beat Scarface in Story mode.", 47, 47},
-+        {"story_funkflex", "FLEX OFF", "Beat Funkmaster Flex in Story mode.", 48, 48},
-+        {"story_joebudden", "BUDDEN BURIED", "Beat Joe Budden in Story mode.", 49, 49},
 +        {"blazin_briggs", "BRIGGS IS BLAZIN'", "Land a Blazin' move as Briggs.", 0, 2},
 +        {"blazin_tank", "TANK IS BLAZIN'", "Land a Blazin' move as Tank.", 3, 5},
 +        {"blazin_proof", "PROOF IS BLAZIN'", "Land a Blazin' move as Proof.", 6, 8},
 +        {"blazin_spider", "SPIDER IS BLAZIN'", "Land a Blazin' move as Spider.", 9, 11},
 +        {"danger_win", "NEVER SAY DIE", "Win a fight while you're in danger.", -1, -1},
++        {"story_complete", "THE TOP OF THE CARD", "Beat Story mode: take down D-Mob in the Def Jam tournament.", -1, -1},
++        {"gf_changed", "NEW GIRL", "In Story, pick the new girl in a girl fight and win.", -1, -1},
++        {"gf_loyal", "RIDE OR DIE", "Beat Story mode without changing girlfriends, defending her at least once.", -1, -1},
 +    };
 +    constexpr int kPs2xAchievementCount = static_cast<int>(sizeof(kPs2xAchievements) / sizeof(kPs2xAchievements[0]));
 +
@@ -6966,6 +7024,20 @@ index e60e0ba..a1406e5 100644
 +        bool loaded = false;
 +        std::unordered_map<std::string, long long> unlocked; // id -> unix time
 +        int wins = 0;
++        // Stats (fights without the health / momentum cheats, from player 1's side): losses, the current and best
++        // winning streaks, wins by pin and by knockout, Blazin' moves landed, seconds fought, and wins per fighter
++        // (by the fighter's first ID, see ps2xFighterName)
++        int losses = 0, streak = 0, bestStreak = 0, pinWins = 0, koWins = 0, blazinMoves = 0;
++        long long fightTime = 0;
++        std::map<int, int> winsWith;
++        double p1PinAt = -100.0; // last time player 1 was pinning (state byte 8)
++        // Story girlfriends, per story fighter (Briggs, Tank, Proof, Spider): the story fighter last seen in a Story
++        // fight, each one's girlfriend (Deja to start with), whether they never changed, and how many girl fights
++        // they defended her in; reset when their Story is beaten
++        int hero = -1;
++        int gf[4] = {54, 54, 54, 54};
++        bool loyal[4] = {true, true, true, true};
++        int defended[4] = {0, 0, 0, 0};
 +        // the fight being watched
 +        bool inFight = false;
 +        double fightSecs = 0.0, lastT = -1.0, outOfFight = 0.0;
@@ -6990,6 +7062,32 @@ index e60e0ba..a1406e5 100644
 +        return std::getenv("PS2X_MC_ROOT") != nullptr || std::getenv("PS2X_MENU_TEST") != nullptr;
 +    }
 +
++    // The game's fighter table (0x27E100): a fighter's name, and the first ID of that fighter (some have two or three
++    // entries, for outfits). Kept in step with tools/launcher/launcher.cpp (Stats page).
++    const char *ps2xFighterName(int id, int *first = nullptr)
++    {
++        struct Span { int lo, hi; const char *name; };
++        static const Span kNames[] = {
++            {0, 2, "Briggs"}, {3, 5, "Tank"}, {6, 8, "Proof"}, {9, 11, "Spider"}, {12, 12, "Cruz"}, {13, 13, "Steel"},
++            {14, 14, "Drake"}, {15, 15, "Dan G"}, {16, 16, "Arii"}, {17, 17, "Masa"}, {18, 19, "Peewee"}, {20, 21, "Ruffneck"},
++            {22, 22, "Chukklez"}, {23, 23, "Iceberg"}, {24, 24, "Nyne"}, {25, 26, "Sketch"}, {27, 27, "Moses"}, {28, 28, "Pockets"},
++            {29, 29, "Snowman"}, {30, 30, "House"}, {31, 31, "Headache"}, {32, 32, "Zaheer"}, {33, 34, "Razor"}, {35, 36, "D-Mob"},
++            {37, 37, "Method Man"}, {38, 38, "Redman"}, {39, 39, "N.O.R.E."}, {40, 41, "Ludacris"}, {42, 42, "DMX"},
++            {43, 43, "Keith Murray"}, {44, 44, "WC"}, {45, 45, "Capone"}, {46, 46, "Ghostface Killah"}, {47, 47, "Scarface"},
++            {48, 48, "Funkmaster Flex"}, {49, 49, "Joe Budden"}, {50, 51, "Manny"}, {52, 52, "Omar"}, {53, 53, "Deebo"},
++            {54, 54, "Deja"}, {55, 55, "T'ai"}, {56, 56, "Opal"}, {57, 57, "Penny"}, {58, 58, "Carla"}};
++        for (const Span &sp : kNames)
++            if (id >= sp.lo && id <= sp.hi)
++            {
++                if (first)
++                    *first = sp.lo;
++                return sp.name;
++            }
++        if (first)
++            *first = id;
++        return "Unknown";
++    }
++
 +    void ps2xAchLoad()
 +    {
 +        Ps2xAchState &a = g_ps2xAch;
@@ -7005,6 +7103,27 @@ index e60e0ba..a1406e5 100644
 +            const long long value = std::atoll(line.c_str() + eq + 1);
 +            if (key == "wins")
 +                a.wins = static_cast<int>(value);
++            else if (key == "st_losses") a.losses = static_cast<int>(value);
++            else if (key == "st_streak") a.streak = static_cast<int>(value);
++            else if (key == "st_best") a.bestStreak = static_cast<int>(value);
++            else if (key == "st_pins") a.pinWins = static_cast<int>(value);
++            else if (key == "st_kos") a.koWins = static_cast<int>(value);
++            else if (key == "st_blazin") a.blazinMoves = static_cast<int>(value);
++            else if (key == "st_time") a.fightTime = value;
++            else if (key.compare(0, 3, "wb_") == 0) a.winsWith[std::atoi(key.c_str() + 3)] = static_cast<int>(value);
++            else if (key == "hero")
++                a.hero = static_cast<int>(value) >= 0 && value < 4 ? static_cast<int>(value) : -1;
++            else if (key.size() == 4 && (key.compare(0, 3, "gf_") == 0 || key.compare(0, 3, "ly_") == 0 || key.compare(0, 3, "df_") == 0) &&
++                     key[3] >= '0' && key[3] <= '3')
++            {
++                const int h = key[3] - '0';
++                if (key[0] == 'g')
++                    a.gf[h] = static_cast<int>(value);
++                else if (key[0] == 'l')
++                    a.loyal[h] = value != 0;
++                else
++                    a.defended[h] = static_cast<int>(value);
++            }
 +            else
 +                for (const Ps2xAchievement &ach : kPs2xAchievements)
 +                    if (key == ach.id)
@@ -7021,6 +7140,13 @@ index e60e0ba..a1406e5 100644
 +        if (!out)
 +            return;
 +        out << "wins=" << a.wins << "\n";
++        out << "st_losses=" << a.losses << "\nst_streak=" << a.streak << "\nst_best=" << a.bestStreak << "\nst_pins=" << a.pinWins
++            << "\nst_kos=" << a.koWins << "\nst_blazin=" << a.blazinMoves << "\nst_time=" << a.fightTime << "\n";
++        for (const auto &w : a.winsWith)
++            out << "wb_" << w.first << "=" << w.second << "\n";
++        out << "hero=" << a.hero << "\n";
++        for (int h = 0; h < 4; ++h)
++            out << "gf_" << h << "=" << a.gf[h] << "\nly_" << h << "=" << (a.loyal[h] ? 1 : 0) << "\ndf_" << h << "=" << a.defended[h] << "\n";
 +        for (const Ps2xAchievement &ach : kPs2xAchievements)
 +        {
 +            const auto it = a.unlocked.find(ach.id);
@@ -7041,7 +7167,8 @@ index e60e0ba..a1406e5 100644
 +        for (int i = 0; i < kPs2xAchievementCount; ++i)
 +            if (std::strcmp(kPs2xAchievements[i].id, id) == 0)
 +            {
-+                a.toasts.push_back(i);
++                if (!ps2xMenuEnvOff("PS2X_ACH_TOASTS") && !g_ps2xMenu.recording) // "Achievement pop-ups" / recording mode
++                    a.toasts.push_back(i);
 +                std::fprintf(stderr, "[achievements] unlocked: %s\n", kPs2xAchievements[i].name);
 +            }
 +        ps2xAchSave();
@@ -7093,7 +7220,7 @@ index e60e0ba..a1406e5 100644
 +        }
 +        else if (a.blaze == 2)
 +        {
-+            std::fprintf(stderr, "[achievements] Blazin' ended (momentum %.0f, fighter %d)\n", a.lastMomentum, fighter);
++            std::fprintf(stderr, "[achievements] Blazin' ended (momentum %.0f -> %.0f, fighter %d)\n", a.lastMomentum, v[3], fighter);
 +            if (a.lastMomentum < 45.0f || v[3] < 45.0f)
 +                landed = true, why = "bar used up";
 +        }
@@ -7102,11 +7229,70 @@ index e60e0ba..a1406e5 100644
 +            a.blazeScored = true;
 +            std::fprintf(stderr, "[achievements] Blazin' move (%s, fighter %d%s)\n", why, fighter, cheats ? ", cheats on: not counted" : "");
 +            if (!cheats)
++            {
++                ++a.blazinMoves;
 +                if (const char *id = ps2xAchFor("blazin_", fighter))
 +                    ps2xAchUnlock(id);
++            }
 +        }
 +        a.blaze = state;
 +        a.lastMomentum = v[3];
++    }
++
++    // A Story fight's result: the story fighter (fighter IDs 0-11, three outfits each), the girl fights and the end.
++    // Girl fights (both sides one of the girls, IDs 54 Deja, 55 T'ai, 56 Opal, 57 Penny, 58 Carla) let you play as
++    // your girlfriend or the new girl: winning as the new girl makes her your girlfriend. Beating D-Mob (35, 36) in
++    // Story is the end of the story.
++    // NOTE: the Story tag match (Method Man and Redman) and the 3-on-1 (House, Pockets, Snowman) have more than one
++    // opponent; only player 2's slot is watched so far (the slots for players 3 and 4 still have to be found), so
++    // those fights are judged by player 2 alone.
++    void ps2xAchStory(Ps2xAchState &a, int p1, int p2, bool won)
++    {
++        const auto girl = [](int id) { return id >= 54 && id <= 58; };
++        if (p1 >= 0 && p1 <= 11)
++        {
++            if (a.hero != p1 / 3)
++                std::fprintf(stderr, "[achievements] story fighter %d\n", p1 / 3);
++            a.hero = p1 / 3;
++        }
++        if (a.hero < 0)
++            return;
++        const int h = a.hero;
++        if (girl(p1) && girl(p2))
++        {
++            const bool asGirlfriend = p1 == a.gf[h];
++            std::fprintf(stderr, "[achievements] girl fight %s as %s (%d vs %d, girlfriend %d)\n", won ? "won" : "lost",
++                         asGirlfriend ? "the girlfriend" : "the new girl", p1, p2, a.gf[h]);
++            if (won && asGirlfriend)
++                ++a.defended[h];
++            else if (won)
++            {
++                a.gf[h] = p1;
++                a.loyal[h] = false;
++                ps2xAchUnlock("gf_changed");
++            }
++            else if (asGirlfriend)
++            {
++                // she lost the fight for you: the new girl takes her place (not by your choice, so no New Girl,
++                // but it is a change of girlfriend for Ride or Die)
++                a.gf[h] = p2;
++                a.loyal[h] = false;
++            }
++            ps2xAchSave();
++            return;
++        }
++        if (won && (p2 == 35 || p2 == 36))
++        {
++            std::fprintf(stderr, "[achievements] Story beaten (story fighter %d, %s, girl fights defended %d)\n", h,
++                         a.loyal[h] ? "never changed girlfriends" : "changed girlfriends", a.defended[h]);
++            ps2xAchUnlock("story_complete");
++            if (a.loyal[h] && a.defended[h] > 0)
++                ps2xAchUnlock("gf_loyal");
++            a.gf[h] = 54; // the next run of this fighter's Story starts over
++            a.loyal[h] = true;
++            a.defended[h] = 0;
++            ps2xAchSave();
++        }
 +    }
 +
 +    // once a frame, from ps2xMenuUpdate; `paused` while the panel is open or the game is paused in the background
@@ -7157,6 +7343,8 @@ index e60e0ba..a1406e5 100644
 +            a.fightSecs += dt;
 +        a.cheated = a.cheated || fightCheats;
 +        ps2xAchBlazin(a, v, t, a.cheated);
++        if (g_ps2xFight[4].load(std::memory_order_relaxed) == 8)
++            a.p1PinAt = t;
 +
 +        const bool p2Out = v[4] <= 0.5f && v[6] <= 0.5f;
 +        const bool p1Out = v[0] <= 0.5f && v[2] <= 0.5f;
@@ -7168,9 +7356,29 @@ index e60e0ba..a1406e5 100644
 +        const bool danger = v[0] <= 0.5f && v[2] > 0.5f; // player 1's health gone, the cap not: in danger
 +        std::fprintf(stderr, "[achievements] fight %s after %.0f s (%s, fighters %d vs %d%s%s)\n", p2Out && !p1Out ? "won" : "lost",
 +                     a.fightSecs, story ? "Story" : "not Story", p1, p2, danger ? ", in danger" : "", a.cheated ? ", cheats on: not counted" : "");
-+        if (!p2Out || p1Out || a.cheated)
++        const bool won = p2Out && !p1Out;
++        if (story && !a.cheated)
++            ps2xAchStory(a, p1, p2, won);
++        if (a.cheated)
 +            return;
++        a.fightTime += static_cast<long long>(a.fightSecs);
++        if (!won)
++        {
++            ++a.losses;
++            a.streak = 0;
++            ps2xAchSave();
++            return;
++        }
 +        ++a.wins;
++        a.bestStreak = std::max(a.bestStreak, ++a.streak);
++        const bool byPin = t - a.p1PinAt < 3.0; // pinning right up to the win: a pinfall; otherwise a knockout
++        ++(byPin ? a.pinWins : a.koWins);
++        {
++            int first = p1;
++            ps2xFighterName(p1, &first);
++            ++a.winsWith[first];
++        }
++        std::fprintf(stderr, "[achievements] won by %s (streak %d)\n", byPin ? "pin" : "knockout", a.streak);
 +        if (danger)
 +            ps2xAchUnlock("danger_win");
 +        if (story)
@@ -7218,8 +7426,9 @@ index e60e0ba..a1406e5 100644
 +        const float top = (sh - (perCol * rowH + 190.0f * u)) * 0.5f;
 +        const char *title = "ACHIEVEMENTS";
 +        ps2xMenuText(title, (sw - ps2xMenuTextWidth(title, 64.0f * u)) * 0.5f, top, 64.0f * u, Color{240, 200, 60, 255});
-+        char sub[96];
-+        std::snprintf(sub, sizeof(sub), "%d of %d unlocked     fights won: %d", static_cast<int>(a.unlocked.size()), kPs2xAchievementCount, a.wins);
++        char sub[160];
++        std::snprintf(sub, sizeof(sub), "%d of %d unlocked     won %d, lost %d     best streak %d     pins %d, knockouts %d",
++                      static_cast<int>(a.unlocked.size()), kPs2xAchievementCount, a.wins, a.losses, a.bestStreak, a.pinWins, a.koWins);
 +        ps2xMenuText(sub, (sw - ps2xMenuTextWidth(sub, 24.0f * u)) * 0.5f, top + 74.0f * u, 24.0f * u, Color{215, 215, 220, 255});
 +        const float y0 = top + 116.0f * u;
 +        for (int i = 0; i < kPs2xAchievementCount; ++i)
@@ -7245,7 +7454,55 @@ index e60e0ba..a1406e5 100644
 +    if (!m.loaded)
 +        ps2xMenuLoad();
 +    const double t = GetTime();
++    {
++        // PS2X_PERF_LOG: frame pacing, once a second: how many frames came late (over 20 ms and over 33 ms after the
++        // one before, i.e. a refresh or two missed) and the longest gap. The averages in [perf] hide these hitches.
++        static const bool s_pace = std::getenv("PS2X_PERF_LOG") != nullptr;
++        static double s_last = -1.0, s_since = 0.0, s_max = 0.0;
++        static int s_frames = 0, s_late = 0, s_veryLate = 0;
++        if (s_pace)
++        {
++            if (s_last >= 0.0)
++            {
++                const double gap = t - s_last;
++                ++s_frames;
++                s_late += gap > 0.020 ? 1 : 0;
++                s_veryLate += gap > 0.0335 ? 1 : 0;
++                s_max = std::max(s_max, gap);
++            }
++            else
++                s_since = t;
++            s_last = t;
++            if (t - s_since >= 1.0)
++            {
++                std::fprintf(stderr, "[pace] frames=%d late(>20ms)=%d very_late(>33ms)=%d longest=%.1fms\n", s_frames, s_late, s_veryLate, s_max * 1000.0);
++                s_since = t;
++                s_frames = s_late = s_veryLate = 0;
++                s_max = 0.0;
++            }
++        }
++    }
 +    ps2xAchUpdate(t, m.open || m.focusPaused);
++    {
++        // PS2X_HIDE_CURSOR (on unless "0"): no mouse pointer over the game in full screen; moving the mouse shows
++        // it again for 2 s
++        static const bool s_hide = !ps2xMenuEnvOff("PS2X_HIDE_CURSOR");
++        static double s_moved = -10.0;
++        static bool s_hidden = false;
++        const Vector2 d = GetMouseDelta();
++        if (d.x != 0.0f || d.y != 0.0f)
++            s_moved = t;
++        // recording mode: hidden in a window too, and moving the mouse does not bring it back (except in the panel)
++        const bool want = m.recording ? !m.open : (s_hide && ps2xMenuFullscreen() && t - s_moved > 2.0);
++        if (want != s_hidden)
++        {
++            if (want)
++                HideCursor();
++            else
++                ShowCursor();
++            s_hidden = want;
++        }
++    }
 +
 +    uint16_t pad = 0;
 +    float lx = 0.f, ly = 0.f, rx = 0.f, ry = 0.f;
@@ -7463,6 +7720,7 @@ index e60e0ba..a1406e5 100644
 +                break;
 +            case MiFps: m.fps = !m.fps; break;
 +            case MiFocusPause: m.focusPause = !m.focusPause; break;
++            case MiRecording: m.recording = !m.recording; break;
 +            case MiSkipIntro: m.skipIntro = !m.skipIntro; break;
 +            default: break;
 +            }
@@ -7652,7 +7910,7 @@ index e60e0ba..a1406e5 100644
 +            m.fpsFrames = 0;
 +            m.fpsStart = t;
 +        }
-+        if (m.fps && !m.open)
++        if (m.fps && !m.open && !m.recording)
 +        {
 +            char text[32];
 +            std::snprintf(text, sizeof(text), "%d FPS", m.fpsShown);
@@ -7699,7 +7957,7 @@ index e60e0ba..a1406e5 100644
 +            DrawRectangle(0, 0, static_cast<int>(sw), static_cast<int>(GetScreenHeight()), Color{0, 0, 0, 120});
 +            ps2xMenuText(msg, (sw - w) * 0.5f, GetScreenHeight() * 0.5f - size, size, Color{255, 255, 255, 245});
 +        }
-+        if (t < m.noteUntil && !m.note.empty())
++        if (t < m.noteUntil && !m.note.empty() && !m.recording)
 +        {
 +            const float size = 24.0f * u;
 +            const float w = ps2xMenuTextWidth(m.note.c_str(), size);
@@ -7811,6 +8069,7 @@ index e60e0ba..a1406e5 100644
 +        case MiMusicVol: label = "MUSIC AND MOVIES VOLUME"; std::snprintf(value, sizeof(value), "%d%%", m.musicVol); break;
 +        case MiSfxVol: label = "SOUND EFFECTS VOLUME"; std::snprintf(value, sizeof(value), "%d%%", m.sfxVol); break;
 +        case MiFps: label = "FPS COUNTER"; std::snprintf(value, sizeof(value), "%s", m.fps ? "On" : "Off"); break;
++        case MiRecording: label = "RECORDING MODE"; std::snprintf(value, sizeof(value), "%s", m.recording ? "On (nothing extra on screen)" : "Off"); break;
 +        case MiFocusPause: label = "PAUSE IN THE BACKGROUND"; std::snprintf(value, sizeof(value), "%s", m.focusPause ? "On" : "Off"); break;
 +        case MiSkipIntro: label = "SKIP INTRO MOVIES"; std::snprintf(value, sizeof(value), "%s", m.skipIntro ? "On (next start)" : "Off"); break;
 +        case MiPrompts: label = "BUTTON PROMPTS"; star = m.now.prompts != m.started.prompts; std::snprintf(value, sizeof(value), "%s", m.gpu ? kPs2xMenuPromptNames[m.now.prompts] : "GPU only"); break;

@@ -19,4 +19,6 @@ onhost "$PWD/DefJamLauncher" --selftest launcher_preview_extras.png extras > /de
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview_setup.png setup > /dev/null 2>&1 || true
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview_controls.png controls > /dev/null 2>&1 || true
 onhost "$PWD/DefJamLauncher" --selftest launcher_preview_options.png options > /dev/null 2>&1 || true
+onhost "$PWD/DefJamLauncher" --selftest launcher_preview_achievements.png achievements > /dev/null 2>&1 || true
+onhost "$PWD/DefJamLauncher" --selftest launcher_preview_restore.png restore > /dev/null 2>&1 || true
 onhost env PS2X_LAUNCHER_FAKE_UPDATE=v0.2.4-test "$PWD/DefJamLauncher" --selftest launcher_preview_update.png > /dev/null 2>&1 || true

@@ -18,6 +18,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <filesystem>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -55,7 +56,7 @@ static inline int ps2xUnsetEnv(const char *name) { return _putenv_s(name, ""); }
 extern "C" int glfwJoystickIsGamepad(int jid);
 
 #ifndef DJV_VERSION
-#define DJV_VERSION "v0.2.5-test" // shown in the launcher's status bar; update for each release
+#define DJV_VERSION "v0.2.6-test" // shown in the launcher's status bar; update for each release
 #endif
 
 namespace
@@ -81,6 +82,9 @@ namespace
         int focuspause = 1; // pause while the game window is in the background (PS2X_FOCUS_PAUSE)
         int skipintro = 0;  // skip the EA logo and the intro movie (PS2X_SKIP_INTRO)
         int updatecheck = 1; // look on GitHub for a newer release when the launcher opens
+        int hidecursor = 1; // no mouse pointer over the game in full screen (PS2X_HIDE_CURSOR)
+        int achtoasts = 1;  // achievement pop-ups in the game (PS2X_ACH_TOASTS)
+        int recording = 0;  // recording mode: nothing extra on screen (PS2X_RECORDING)
         int capture = 0;    // save the game's images to textures_dump/ on the next run only (PS2X_TEX_DUMP); not stored
     };
 
@@ -735,6 +739,9 @@ namespace
                 else if (!std::strcmp(key, "focuspause")) s.focuspause = value;
                 else if (!std::strcmp(key, "skipintro")) s.skipintro = value;
                 else if (!std::strcmp(key, "updatecheck")) s.updatecheck = value;
+                else if (!std::strcmp(key, "hidecursor")) s.hidecursor = value;
+                else if (!std::strcmp(key, "achtoasts")) s.achtoasts = value;
+                else if (!std::strcmp(key, "recording")) s.recording = value;
             }
             std::fclose(f);
         }
@@ -761,6 +768,9 @@ namespace
         s.focuspause = s.focuspause ? 1 : 0;
         s.skipintro = s.skipintro ? 1 : 0;
         s.updatecheck = s.updatecheck ? 1 : 0;
+        s.hidecursor = s.hidecursor ? 1 : 0;
+        s.achtoasts = s.achtoasts ? 1 : 0;
+        s.recording = s.recording ? 1 : 0;
     }
 
     void save(const Settings &s)
@@ -771,9 +781,218 @@ namespace
                          s.aspect, s.renderer, s.perf, s.sharp);
             std::fprintf(f, "texhd=%d\nmoviehd=%d\nmovie60=%d\nsfxgauss=%d\nprompts=%d\nunlock=%d\n", s.texhd, s.moviehd, s.movie60, s.sfxgauss, s.prompts, s.unlock);
             std::fprintf(f, "vibration=%d\nmusicvol=%d\nsfxvol=%d\nfps=%d\nfocuspause=%d\nskipintro=%d\n", s.vibration, s.musicvol, s.sfxvol, s.fps, s.focuspause, s.skipintro);
-            std::fprintf(f, "updatecheck=%d\n", s.updatecheck);
+            std::fprintf(f, "updatecheck=%d\nhidecursor=%d\nachtoasts=%d\nrecording=%d\n", s.updatecheck, s.hidecursor, s.achtoasts, s.recording);
             std::fclose(f);
         }
+    }
+
+    // ---- Achievements (the list the game keeps in achievements.cfg; keep in step with tools/menu/ingame_menu.inc)
+    struct AchInfo
+    {
+        const char *id, *name, *desc;
+    };
+    const AchInfo kAchievements[] = {
+        {"story_drake", "DRAKE DROPPED", "Beat Drake in Story mode."},
+        {"story_steel", "STEEL BENT", "Beat Steel in Story mode."},
+        {"story_dmob", "D-MOB'S DOWN", "Beat D-Mob in Story mode."},
+        {"story_pockets", "PICKED POCKETS", "Beat Pockets in Story mode."},
+        {"story_snowman", "MELTED", "Beat Snowman in Story mode."},
+        {"story_house", "HOUSE CLEANED", "Beat House in Story mode."},
+        {"story_methodman", "METHOD BROKEN", "Beat Method Man in Story mode."},
+        {"story_redman", "RED ALERT", "Beat Redman in Story mode."},
+        {"story_nore", "N.O.R.E. NO MORE", "Beat N.O.R.E. in Story mode."},
+        {"story_ludacris", "LUDICROUS", "Beat Ludacris in Story mode."},
+        {"story_dmx", "DOG DAYS", "Beat DMX in Story mode."},
+        {"story_keithmurray", "MURRAY'S MOMENT", "Beat Keith Murray in Story mode."},
+        {"story_wc", "WEST COAST DOWN", "Beat WC in Story mode."},
+        {"story_capone", "CAPONE CAUGHT", "Beat Capone in Story mode."},
+        {"story_ghostface", "GHOST BUSTED", "Beat Ghostface Killah in Story mode."},
+        {"story_scarface", "FACE OFF", "Beat Scarface in Story mode."},
+        {"blazin_briggs", "BRIGGS IS BLAZIN'", "Land a Blazin' move as Briggs."},
+        {"blazin_tank", "TANK IS BLAZIN'", "Land a Blazin' move as Tank."},
+        {"blazin_proof", "PROOF IS BLAZIN'", "Land a Blazin' move as Proof."},
+        {"blazin_spider", "SPIDER IS BLAZIN'", "Land a Blazin' move as Spider."},
+        {"danger_win", "NEVER SAY DIE", "Win a fight while you're in danger."},
+        {"story_complete", "THE TOP OF THE CARD", "Beat Story mode: take down D-Mob in the Def Jam tournament."},
+        {"gf_changed", "NEW GIRL", "In Story, pick the new girl in a girl fight and win."},
+        {"gf_loyal", "RIDE OR DIE", "Beat Story mode without changing girlfriends, defending her at least once."},
+    };
+    constexpr int kAchCount = static_cast<int>(sizeof(kAchievements) / sizeof(kAchievements[0]));
+
+    // which achievements are unlocked (unix time, 0 = locked) and the number of fights won
+    void loadAchievements(std::vector<long long> &when, int &wins)
+    {
+        when.assign(kAchCount, 0);
+        wins = 0;
+        std::ifstream in("achievements.cfg");
+        std::string line;
+        while (std::getline(in, line))
+        {
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos)
+                continue;
+            const std::string key = line.substr(0, eq);
+            const long long value = std::atoll(line.c_str() + eq + 1);
+            if (key == "wins")
+                wins = static_cast<int>(value);
+            for (int i = 0; i < kAchCount; ++i)
+                if (key == kAchievements[i].id)
+                    when[i] = value > 0 ? value : 1;
+        }
+    }
+
+    // ---- Stats (achievements.cfg, written by the game: see tools/menu/ingame_menu.inc)
+    struct Stats
+    {
+        int wins = 0, losses = 0, streak = 0, best = 0, pins = 0, kos = 0, blazin = 0;
+        long long secs = 0;
+        std::vector<std::pair<int, int>> winsWith; // (wins, fighter's first ID), most first
+    };
+
+    // a fighter's name from the game's fighter table (keep in step with ps2xFighterName in ingame_menu.inc)
+    const char *fighterName(int id)
+    {
+        struct Span { int lo, hi; const char *name; };
+        static const Span kNames[] = {
+            {0, 2, "Briggs"}, {3, 5, "Tank"}, {6, 8, "Proof"}, {9, 11, "Spider"}, {12, 12, "Cruz"}, {13, 13, "Steel"},
+            {14, 14, "Drake"}, {15, 15, "Dan G"}, {16, 16, "Arii"}, {17, 17, "Masa"}, {18, 19, "Peewee"}, {20, 21, "Ruffneck"},
+            {22, 22, "Chukklez"}, {23, 23, "Iceberg"}, {24, 24, "Nyne"}, {25, 26, "Sketch"}, {27, 27, "Moses"}, {28, 28, "Pockets"},
+            {29, 29, "Snowman"}, {30, 30, "House"}, {31, 31, "Headache"}, {32, 32, "Zaheer"}, {33, 34, "Razor"}, {35, 36, "D-Mob"},
+            {37, 37, "Method Man"}, {38, 38, "Redman"}, {39, 39, "N.O.R.E."}, {40, 41, "Ludacris"}, {42, 42, "DMX"},
+            {43, 43, "Keith Murray"}, {44, 44, "WC"}, {45, 45, "Capone"}, {46, 46, "Ghostface Killah"}, {47, 47, "Scarface"},
+            {48, 48, "Funkmaster Flex"}, {49, 49, "Joe Budden"}, {50, 51, "Manny"}, {52, 52, "Omar"}, {53, 53, "Deebo"},
+            {54, 54, "Deja"}, {55, 55, "T'ai"}, {56, 56, "Opal"}, {57, 57, "Penny"}, {58, 58, "Carla"}};
+        for (const Span &sp : kNames)
+            if (id >= sp.lo && id <= sp.hi)
+                return sp.name;
+        return "Unknown";
+    }
+
+    Stats loadStats()
+    {
+        Stats st;
+        std::ifstream in("achievements.cfg");
+        std::string line;
+        while (std::getline(in, line))
+        {
+            const size_t eq = line.find('=');
+            if (eq == std::string::npos)
+                continue;
+            const std::string key = line.substr(0, eq);
+            const long long v = std::atoll(line.c_str() + eq + 1);
+            if (key == "wins") st.wins = static_cast<int>(v);
+            else if (key == "st_losses") st.losses = static_cast<int>(v);
+            else if (key == "st_streak") st.streak = static_cast<int>(v);
+            else if (key == "st_best") st.best = static_cast<int>(v);
+            else if (key == "st_pins") st.pins = static_cast<int>(v);
+            else if (key == "st_kos") st.kos = static_cast<int>(v);
+            else if (key == "st_blazin") st.blazin = static_cast<int>(v);
+            else if (key == "st_time") st.secs = v;
+            else if (key.compare(0, 3, "wb_") == 0) st.winsWith.push_back({static_cast<int>(v), std::atoi(key.c_str() + 3)});
+        }
+        std::sort(st.winsWith.rbegin(), st.winsWith.rend());
+        return st;
+    }
+
+    // ---- Backups: saves_backup/<date and time>/ (memory cards mc0, mc1) and settings_backup/<date and time>/
+    // (launcher.cfg, controls.cfg, achievements.cfg), made by the game at every start, the last 5 of each kept.
+    struct Backup
+    {
+        bool saves;        // true: memory cards, false: settings
+        std::string path;  // saves_backup/2026-12-05_14-03-11
+        std::string label; // Saves  ·  Dec 5 2026, 14:03
+    };
+
+    std::vector<Backup> listBackups()
+    {
+        namespace fs = std::filesystem;
+        std::vector<Backup> out;
+        std::error_code ec;
+        for (const bool saves : {true, false})
+        {
+            std::vector<std::string> names;
+            for (fs::directory_iterator it(saves ? "saves_backup" : "settings_backup", ec), end; !ec && it != end; it.increment(ec))
+                if (it->is_directory(ec))
+                    names.push_back(it->path().filename().string());
+            std::sort(names.rbegin(), names.rend()); // newest first
+            for (const std::string &n : names)
+            {
+                int y = 0, mo = 0, d = 0, h = 0, mi = 0, sec = 0;
+                std::string when = n;
+                if (std::sscanf(n.c_str(), "%d-%d-%d_%d-%d-%d", &y, &mo, &d, &h, &mi, &sec) == 6 && mo >= 1 && mo <= 12)
+                {
+                    static const char *kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+                    char buf[48];
+                    std::snprintf(buf, sizeof(buf), "%s %d %d, %02d:%02d", kMonths[mo - 1], d, y, h, mi);
+                    when = buf;
+                }
+                out.push_back(Backup{saves, std::string(saves ? "saves_backup/" : "settings_backup/") + n,
+                                     std::string(saves ? "Saves" : "Settings") + "  \xC2\xB7  " + when});
+            }
+        }
+        return out;
+    }
+
+    // Put a backup back. What is there now is first kept as a new backup next to the others, so a restore can be
+    // undone by restoring that one. Returns a short note for the screen.
+    std::string restoreBackup(const Backup &b)
+    {
+        namespace fs = std::filesystem;
+        std::error_code q, ec; // q: questions (is it there?), whose "no" is not a failure; ec: the copying
+        char stamp[32];
+        const std::time_t now = std::time(nullptr);
+        std::strftime(stamp, sizeof(stamp), "%Y-%m-%d_%H-%M-%S", std::localtime(&now));
+        fs::path keep = fs::path(b.saves ? "saves_backup" : "settings_backup") / stamp;
+        if (fs::exists(keep, q))
+            keep += "b";
+        fs::create_directories(keep, ec);
+        if (ec)
+            return "Could not make a copy of the current files first; nothing was changed";
+        static const char *kCards[] = {"mc0", "mc1"};
+        static const char *kFiles[] = {"launcher.cfg", "controls.cfg", "achievements.cfg"};
+        if (b.saves)
+        {
+            for (const char *card : kCards)
+                if (fs::is_directory(fs::path("disc") / card, q))
+                    fs::copy(fs::path("disc") / card, keep / card, fs::copy_options::recursive, ec);
+            if (ec)
+                return "Could not make a copy of the current saves first; nothing was changed";
+            for (const char *card : kCards)
+                if (fs::is_directory(fs::path(b.path) / card, q) && !ec)
+                {
+                    fs::remove_all(fs::path("disc") / card, ec);
+                    if (!ec)
+                        fs::copy(fs::path(b.path) / card, fs::path("disc") / card, fs::copy_options::recursive, ec);
+                }
+        }
+        else
+        {
+            for (const char *f : kFiles)
+                if (fs::is_regular_file(f, q))
+                    fs::copy_file(f, keep / f, fs::copy_options::overwrite_existing, ec);
+            if (ec)
+                return "Could not make a copy of the current settings first; nothing was changed";
+            for (const char *f : kFiles)
+                if (fs::is_regular_file(fs::path(b.path) / f, q) && !ec)
+                    fs::copy_file(fs::path(b.path) / f, f, fs::copy_options::overwrite_existing, ec);
+        }
+        if (ec)
+            return "Restore failed: " + ec.message() + ". The files from before are in " + keep.generic_string();
+        return "Restored. What was there before is kept in " + keep.generic_string();
+    }
+
+    // Open a folder in the file manager (made first if it is not there yet).
+    void openFolder(const std::string &dir, const std::string &sub)
+    {
+        std::error_code ec;
+        std::string path = sub.empty() ? dir : dir + "/" + sub;
+        std::filesystem::create_directories(path, ec);
+#if defined(_WIN32)
+        for (char &c : path)
+            if (c == '/')
+                c = '\\';
+#endif
+        OpenURL(path.c_str());
     }
 
     // ---- "Report a problem": problem_report_<date>.zip with the logs, the settings and a description of the system.
@@ -1261,6 +1480,9 @@ namespace
         setenv("PS2X_FPS_COUNTER", s.fps ? "1" : "0", 1);
         setenv("PS2X_FOCUS_PAUSE", s.focuspause ? "1" : "0", 1);
         setenv("PS2X_SKIP_INTRO", s.skipintro ? "1" : "0", 1);
+        setenv("PS2X_HIDE_CURSOR", s.hidecursor ? "1" : "0", 1);
+        setenv("PS2X_ACH_TOASTS", s.achtoasts ? "1" : "0", 1);
+        setenv("PS2X_RECORDING", s.recording ? "1" : "0", 1);
         if (s.capture && s.renderer == 0) setenv("PS2X_TEX_DUMP", "1", 1); else unsetenv("PS2X_TEX_DUMP");
 #if defined(_WIN32)
         // The game inherits this program's output files, so its messages land in run.log. Windows joins the
@@ -1391,10 +1613,10 @@ int main(int argc, char **argv)
     const int nPrompts[3] = {1, countFiles("textures_prompts/xbox", ".png"), countFiles("textures_prompts/switch", ".png")};
 
     enum Item { Play, Resolution, Display, Aspect, Sharpen, Renderer, Controls, Options, Extras, Quit, HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Report,
-                Rumble, MusicVol, SfxVol, Fps, FocusPause, SkipIntro, UpdateCheckRow, Back };
+                Rumble, MusicVol, SfxVol, Fps, FocusPause, SkipIntro, UpdateCheckRow, HideCursor, AchToasts, RecordingRow, AchRow, StatsRow, RestoreRow, OpenFolder, Back };
     static const Item kMainPage[] = {Play, Resolution, Display, Aspect, Sharpen, Renderer, MusicVol, SfxVol, Rumble, Controls, Options, Extras, Quit};
     static const Item kExtrasPage[] = {HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Report, Back};
-    static const Item kOptionsPage[] = {Fps, FocusPause, SkipIntro, UpdateCheckRow, Back};
+    static const Item kOptionsPage[] = {Fps, FocusPause, SkipIntro, HideCursor, AchToasts, RecordingRow, UpdateCheckRow, AchRow, StatsRow, RestoreRow, OpenFolder, Back};
     const int kMainCount = static_cast<int>(sizeof(kMainPage) / sizeof(kMainPage[0]));
     const int kExtrasCount = static_cast<int>(sizeof(kExtrasPage) / sizeof(kExtrasPage[0]));
     const int kOptionsCount = static_cast<int>(sizeof(kOptionsPage) / sizeof(kOptionsPage[0]));
@@ -1415,6 +1637,22 @@ int main(int argc, char **argv)
     double waitStart = 0.0;
     ps2x_controls::Map ctlMap = ps2x_controls::load();
     const int kCtlReset = ps2x_controls::ButtonCount, kCtlBack = ps2x_controls::ButtonCount + 1, kCtlRows = ps2x_controls::ButtonCount + 2;
+    // the Achievements page (1) and the Restore a backup page (2), opened from More options
+    int listPage = 0, listSelected = 0, restoreArmed = -1;
+    std::vector<long long> achWhen;
+    int achWins = 0;
+    std::vector<Backup> backups;
+    Stats stats;
+    std::string restoreNote;
+    int folderPick = 0; // Open folder: 0 the game folder, 1 screenshots, 2 saves
+    static const char *kFolderNames[] = {"Game folder", "Screenshots", "Saves"};
+    static const char *kFolderSubs[] = {"", "screenshots", "disc/mc0"};
+    if (selfTest && argc >= 4 && !std::strcmp(argv[3], "achievements"))
+        listPage = 1, loadAchievements(achWhen, achWins);
+    if (selfTest && argc >= 4 && !std::strcmp(argv[3], "stats"))
+        listPage = 3, stats = loadStats();
+    if (selfTest && argc >= 4 && !std::strcmp(argv[3], "restore"))
+        listPage = 2, backups = listBackups();
     bool start = false, quit = false;
     int frames = 0;
 
@@ -1581,6 +1819,179 @@ int main(int argc, char **argv)
             }
             continue;
         }
+        if (listPage != 0)
+        {
+            // ---- Achievements (1) / Restore a backup (2) ----
+            const bool ach = listPage == 1 || listPage == 3; // pages to look at (Esc / Enter: back), not to pick from
+            const bool statsPage = listPage == 3;
+            const int rowsN = ach ? 0 : static_cast<int>(backups.size()) + 1; // the backups, then Back
+            const float rowX = 100.0f, rowW = 760.0f, rowY0 = 104.0f, rowH = 23.0f;
+            if (!ach)
+            {
+                const Vector2 m{GetMousePosition().x / uiScale, GetMousePosition().y / uiScale};
+                for (int i = 0; i < rowsN; ++i)
+                    if (CheckCollisionPointRec(m, Rectangle{rowX, rowY0 + i * rowH, rowW, rowH - 2.0f}))
+                    {
+                        if (GetMouseDelta().x != 0.0f || GetMouseDelta().y != 0.0f)
+                            listSelected = i;
+                        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+                            listSelected = i, accept = true;
+                    }
+                if (move != 0)
+                {
+                    listSelected = (listSelected + move + rowsN) % rowsN;
+                    restoreArmed = -1; // moving away cancels "press again to restore"
+                }
+                if (accept && listSelected < rowsN - 1)
+                {
+                    if (restoreArmed == listSelected)
+                    {
+                        restoreNote = restoreBackup(backups[listSelected]);
+                        restoreArmed = -1;
+                        load(s); // a restored launcher.cfg takes effect at once
+                        ctlMap = ps2x_controls::load();
+                        backups = listBackups();
+                        listSelected = std::min(listSelected, static_cast<int>(backups.size()));
+                    }
+                    else
+                    {
+                        restoreArmed = listSelected;
+                        restoreNote.clear();
+                    }
+                }
+            }
+            if (back || (ach && accept) || (!ach && accept && listSelected == rowsN - 1))
+            {
+                listPage = 0;
+                restoreArmed = -1;
+                restoreNote.clear();
+            }
+            if (IsFileDropped())
+                UnloadDroppedFiles(LoadDroppedFiles());
+
+            BeginDrawing();
+            BeginMode2D(uiCam);
+            background(W, H, t);
+            DrawRectangle(0, 0, W, H, Color{0, 0, 0, 120});
+            DrawRectangleRounded(Rectangle{70.0f, 16.0f, 820.0f, ui::kFooterY - 30.0f}, 0.03f, 6, ui::kPanel);
+            ui::say(fonts.bold, kSubtitle, 100.0f, 30.0f, 11.0f, ui::kAccent, 2.2f);
+            ui::say(fonts.head, statsPage ? "STATS" : (ach ? "ACHIEVEMENTS" : "RESTORE A BACKUP"), 100.0f, 44.0f, 30.0f, ui::kInk, 1.5f);
+            if (statsPage)
+            {
+                // left: the record; right: wins with each fighter
+                const int fights = stats.wins + stats.losses;
+                char buf[96];
+                const auto line = [&](int i, const char *name, const char *value)
+                {
+                    const float y = 104.0f + i * 27.0f;
+                    DrawRectangleRounded(Rectangle{rowX, y, 380.0f, 24.0f}, 0.25f, 6, ui::kButton);
+                    ui::say(fonts.body, name, rowX + 12.0f, y + 5.0f, 13.0f, ui::kMuted);
+                    ui::say(fonts.bold, value, rowX + 368.0f - ui::width(fonts.bold, value, 13.0f), y + 5.0f, 13.0f, ui::kInk);
+                };
+                std::snprintf(buf, sizeof(buf), "%d", stats.wins); line(0, "Fights won", buf);
+                std::snprintf(buf, sizeof(buf), "%d", stats.losses); line(1, "Fights lost", buf);
+                std::snprintf(buf, sizeof(buf), "%d%%", fights ? (stats.wins * 100 + fights / 2) / fights : 0); line(2, "Win rate", buf);
+                std::snprintf(buf, sizeof(buf), "%d", stats.streak); line(3, "Winning streak now", buf);
+                std::snprintf(buf, sizeof(buf), "%d", stats.best); line(4, "Best winning streak", buf);
+                std::snprintf(buf, sizeof(buf), "%d", stats.pins); line(5, "Wins by pin", buf);
+                std::snprintf(buf, sizeof(buf), "%d", stats.kos); line(6, "Wins by knockout", buf);
+                std::snprintf(buf, sizeof(buf), "%d", stats.blazin); line(7, "Blazin' moves landed", buf);
+                std::snprintf(buf, sizeof(buf), "%lldh %02lldm", stats.secs / 3600, (stats.secs / 60) % 60); line(8, "Time fought", buf);
+                ui::say(fonts.bold, "WINS WITH EACH FIGHTER", rowX + 400.0f, 88.0f, 11.0f, ui::kAccent, 2.0f);
+                if (stats.winsWith.empty())
+                    ui::say(fonts.body, "None yet.", rowX + 400.0f, 108.0f, 13.0f, ui::kMuted);
+                const int topN = std::min<int>(static_cast<int>(stats.winsWith.size()), 12);
+                const int most = topN ? std::max(1, stats.winsWith[0].first) : 1;
+                for (int i = 0; i < topN; ++i)
+                {
+                    const float y = 104.0f + i * 27.0f;
+                    const auto &w = stats.winsWith[i];
+                    ui::say(fonts.body, fighterName(w.second), rowX + 400.0f, y + 5.0f, 13.0f, ui::kInk);
+                    DrawRectangleRounded(Rectangle{rowX + 530.0f, y + 6.0f, 190.0f * w.first / most, 12.0f}, 0.5f, 6, ui::kAccent);
+                    std::snprintf(buf, sizeof(buf), "%d", w.first);
+                    ui::say(fonts.bold, buf, rowX + 728.0f, y + 5.0f, 13.0f, ui::kInk);
+                }
+                const char *help = "Counted from player 1's side since this version; fights with the health or momentum cheats on do not count.   Esc / B: back.";
+                ui::say(fonts.body, help, rowX, ui::kFooterY - 29.0f, 11.0f, ui::kDim);
+            }
+            else if (ach)
+            {
+                int got = 0;
+                for (long long w : achWhen)
+                    got += w != 0 ? 1 : 0;
+                char sub[96];
+                std::snprintf(sub, sizeof(sub), "%d of %d unlocked     fights won: %d", got, kAchCount, achWins);
+                ui::say(fonts.bold, sub, 100.0f, 82.0f, 12.0f, ui::kMuted);
+                // two columns of cards: the name, what to do, and when it was unlocked
+                const int perCol = (kAchCount + 1) / 2;
+                const float colW = 374.0f, cardH = 33.0f, y0 = 104.0f;
+                for (int i = 0; i < kAchCount; ++i)
+                {
+                    const float x = rowX + (i / perCol) * (colW + 12.0f), y = y0 + (i % perCol) * (cardH + 2.0f);
+                    const bool have = achWhen[i] != 0;
+                    DrawRectangleRounded(Rectangle{x, y, colW, cardH}, 0.2f, 6, have ? Color{60, 48, 14, 235} : ui::kButton);
+                    ui::say(fonts.bold, kAchievements[i].name, x + 10.0f, y + 3.0f, 12.0f, have ? Color{255, 225, 120, 255} : ui::kMuted);
+                    ui::say(fonts.body, kAchievements[i].desc, x + 10.0f, y + 18.0f, 10.0f, have ? ui::kInk : ui::kDim);
+                    char when[32] = "LOCKED";
+                    if (have && achWhen[i] > 1)
+                    {
+                        const std::time_t tt = static_cast<std::time_t>(achWhen[i]);
+                        std::strftime(when, sizeof(when), "%b %d %Y", std::localtime(&tt));
+                    }
+                    else if (have)
+                        std::snprintf(when, sizeof(when), "UNLOCKED");
+                    ui::say(fonts.bold, when, x + colW - 10.0f - ui::width(fonts.bold, when, 10.0f), y + 4.0f, 10.0f, have ? ui::kGood : ui::kDim);
+                }
+                const char *help = "Earned in the game, from player 1's side. Fights with the health or momentum cheats on do not count.   Esc / B: back.";
+                ui::say(fonts.body, help, rowX, ui::kFooterY - 29.0f, 11.0f, ui::kDim);
+            }
+            else
+            {
+                if (backups.empty())
+                    ui::say(fonts.body, "No backups yet. The game makes one at every start when your saves or settings have changed.", rowX + 12.0f, rowY0 - 20.0f, 12.0f, ui::kMuted);
+                for (int i = 0; i < rowsN; ++i)
+                {
+                    const float y = rowY0 + i * rowH;
+                    const bool on = i == listSelected;
+                    const float pulse = on ? 0.5f + 0.5f * std::sin(t * 5.0) : 0.0f;
+                    const Rectangle r{rowX, y, rowW, rowH - 2.0f};
+                    if (on)
+                    {
+                        DrawRectangleRounded(r, 0.25f, 6, ui::kRowSel);
+                        DrawRectangleRoundedLinesEx(r, 0.25f, 6, 1.6f, Color{ui::kAccent.r, ui::kAccent.g, ui::kAccent.b, (unsigned char)(190 + 65 * pulse)});
+                    }
+                    else if (i == rowsN - 1)
+                        DrawRectangleRounded(r, 0.25f, 6, ui::kButton);
+                    if (i == rowsN - 1)
+                    {
+                        ui::say(fonts.bold, "\xE2\x80\xB9  Back", rowX + 12.0f, y + 4.0f, 13.0f, ui::kInk);
+                        continue;
+                    }
+                    ui::say(on ? fonts.bold : fonts.body, backups[i].label.c_str(), rowX + 12.0f, y + 4.0f, 13.0f, ui::kInk);
+                    const char *what = restoreArmed == i ? "Press Enter again to restore" : (on ? "Enter: restore" : "");
+                    ui::say(fonts.bold, what, rowX + rowW - 12.0f - ui::width(fonts.bold, what, 12.0f), y + 4.5f, 12.0f,
+                            restoreArmed == i ? ui::kWarn : ui::kGold);
+                }
+                const std::string help1 = restoreNote.empty()
+                                              ? "Saves are your memory cards; Settings are launcher.cfg, controls.cfg and achievements.cfg."
+                                              : restoreNote;
+                const char *help2 = "What is there now is kept as a new backup first, so a restore can be undone. Esc / B: back.";
+                ui::say(fonts.body, help1.c_str(), rowX, ui::kFooterY - 46.0f, 12.0f, restoreNote.empty() ? ui::kMuted : ui::kGood);
+                ui::say(fonts.body, help2, rowX, ui::kFooterY - 29.0f, 12.0f, ui::kDim);
+            }
+            DrawRectangle(0, (int)ui::kFooterY, W, H - (int)ui::kFooterY, ui::kFooter);
+            ui::say(fonts.bold, DJV_VERSION, 18.0f, ui::kFooterY + 10.0f, 11.5f, ui::kDim);
+            EndMode2D();
+            EndDrawing();
+            if (selfTest && ++frames == 5)
+            {
+                Image img = LoadImageFromScreen();
+                ExportImage(img, selfTest);
+                UnloadImage(img);
+                quit = true;
+            }
+            continue;
+        }
         // ---- first-time setup ----
         const bool needDisc = !haveDisc || !haveIso;
         std::string foundDisc, setupNote;
@@ -1650,7 +2061,8 @@ int main(int argc, char **argv)
 
         const Item *items = options ? kOptionsPage : (extras ? kExtrasPage : kMainPage);
         const int Count = options ? kOptionsCount : (extras ? kExtrasCount : kMainCount);
-        const auto isAction = [](Item it) { return it == Play || it == Quit || it == Extras || it == Options || it == Back || it == Controls || it == Handheld || it == Report; };
+        const auto isAction = [](Item it) { return it == Play || it == Quit || it == Extras || it == Options || it == Back || it == Controls || it == Handheld || it == Report ||
+                                                   it == AchRow || it == StatsRow || it == RestoreRow; };
 
         // Where each row of this page is: the main page has PLAY, two sections and a row of buttons; the other
         // pages have their sections and a BACK button. The same rectangles serve the mouse and the drawing.
@@ -1666,7 +2078,9 @@ int main(int argc, char **argv)
             Layout L;
             float y = 146.0f;
             const auto head = [&](const char *t) { L.heads.emplace_back(y, t); y += 20.0f; };
-            const auto row = [&]() { L.r.push_back(Rectangle{ui::kX, y, ui::kW, 25.0f}); y += 27.0f; };
+            // More options has 11 rows: a little tighter, so its help text stays clear of the status bar
+            const float rowH = opt ? 23.0f : 25.0f, rowStep = opt ? 25.0f : 27.0f;
+            const auto row = [&]() { L.r.push_back(Rectangle{ui::kX, y, ui::kW, rowH}); y += rowStep; };
             if (!ext && !opt)
             {
                 L.r.push_back(Rectangle{ui::kX, 86.0f, ui::kW, 46.0f}); // PLAY
@@ -1698,7 +2112,10 @@ int main(int argc, char **argv)
                 else
                 {
                     head("IN THE GAME");
-                    for (int i = 0; i < count - 1; ++i)
+                    for (int i = 0; i < 7; ++i)
+                        row();
+                    head("YOUR FILES");
+                    for (int i = 0; i < count - 8; ++i)
                         row();
                 }
                 y += 10.0f;
@@ -1721,7 +2138,7 @@ int main(int argc, char **argv)
                 if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
                 {
                     selected = i;
-                    if (isAction(items[i]))
+                    if (isAction(items[i]) || items[i] == OpenFolder)
                         accept = true;
                     else
                         change = mouse.x < r.x + r.width * 0.6f ? -1 : 1;
@@ -1747,7 +2164,7 @@ int main(int argc, char **argv)
         const Item cur = items[selected];
         if (isAction(cur))
             change = 0;
-        else if (accept && change == 0)
+        else if (accept && change == 0 && cur != OpenFolder)
             change = 1;
         if (change != 0)
         {
@@ -1782,6 +2199,10 @@ int main(int argc, char **argv)
             case FocusPause: s.focuspause ^= 1; break;
             case SkipIntro: s.skipintro ^= 1; break;
             case UpdateCheckRow: s.updatecheck ^= 1; break;
+            case HideCursor: s.hidecursor ^= 1; break;
+            case AchToasts: s.achtoasts ^= 1; break;
+            case RecordingRow: s.recording ^= 1; break;
+            case OpenFolder: folderPick = (folderPick + change + 3) % 3; break;
             case Capture: s.capture ^= 1; break;
             default: break;
             }
@@ -1814,6 +2235,10 @@ int main(int argc, char **argv)
             if (!zip.empty() && !selfTest)
                 OpenURL("https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/issues/new/choose");
         }
+        if (accept && cur == AchRow) { listPage = 1; loadAchievements(achWhen, achWins); back = false; }
+        if (accept && cur == StatsRow) { listPage = 3; stats = loadStats(); back = false; }
+        if (accept && cur == RestoreRow) { listPage = 2; listSelected = 0; restoreArmed = -1; restoreNote.clear(); backups = listBackups(); back = false; }
+        if (accept && cur == OpenFolder && !selfTest) openFolder(dir, kFolderSubs[folderPick]);
         if (accept && cur == Controls) { controlsPage = true; ctlSelected = 0; ctlMap = ps2x_controls::load(); back = false; }
         else if (accept && cur == Extras) { extras = true; selected = 0; }
         else if (accept && cur == Options) { options = true; selected = 0; }
@@ -1922,6 +2347,13 @@ int main(int argc, char **argv)
             case FocusPause: label = "Pause in the background"; kind = Toggle; number = s.focuspause; break;
             case SkipIntro: label = "Skip intro movies"; kind = Toggle; number = s.skipintro; break;
             case UpdateCheckRow: label = "Check for updates"; kind = Toggle; number = s.updatecheck; break;
+            case HideCursor: label = "Hide the mouse in full screen"; kind = Toggle; number = s.hidecursor; break;
+            case AchToasts: label = "Achievement pop-ups"; kind = Toggle; number = s.achtoasts; break;
+            case RecordingRow: label = "Recording mode"; kind = Toggle; number = s.recording; break;
+            case AchRow: label = "Achievements"; break;
+            case StatsRow: label = "Stats"; break;
+            case RestoreRow: label = "Restore a backup"; break;
+            case OpenFolder: label = "Open folder"; std::snprintf(value, sizeof(value), "%s", kFolderNames[folderPick]); break;
             case Unlock: label = "Unlock everything"; kind = Toggle; number = s.unlock; break;
             case Perf: label = "Performance log"; kind = Toggle; number = s.perf; break;
             case Report:
@@ -2121,7 +2553,7 @@ int main(int argc, char **argv)
                 case SfxVol: line1 = "Volume of the fighting, crowd and menu sounds. Also in the in-game settings (F1)."; break;
                 case Rumble: line1 = "How hard your controller shakes when the game would shake a DualShock 2."; break;
                 case Controls: line1 = "Choose the key and the controller button for each PS2 button."; break;
-                case Options: line1 = "FPS counter, pausing in the background and skipping the intro movies."; break;
+                case Options: line1 = "FPS counter, pausing in the background, the mouse, achievements, backups and the game's folders."; break;
                 case Extras: line1 = "Hi-res images and movies, button letters, unlocking, and reporting a problem."; break;
                 case Quit: line1 = "Close the launcher. Your settings are saved."; break;
                 case HdTex: line1 = "Sharper menu text, icons and fighter textures from textures_hd/. Off shows the original ones."; break;
@@ -2134,6 +2566,13 @@ int main(int argc, char **argv)
                 case Fps: line1 = "Shows frames per second in the top-left corner while you play."; break;
                 case FocusPause: line1 = "Pauses the game and its sound while another window is in front (alt-tab), and carries on when you come back."; break;
                 case SkipIntro: line1 = "Starts at the title screen: the EA logo and the intro movie are skipped."; break;
+                case HideCursor: line1 = "No mouse pointer over the game in full screen. Moving the mouse shows it for 2 seconds."; break;
+                case RecordingRow: line1 = "For videos and streams: no FPS counter, pop-ups, notes or mouse over the game. Achievements still count."; break;
+                case AchToasts: line1 = "The gold pop-up in the game when you unlock an achievement. They are still earned when this is off."; break;
+                case AchRow: line1 = "See the 24 achievements, which ones you have, when you got them, and how many fights you have won."; break;
+                case StatsRow: line1 = "Your record: wins and losses, streaks, pins and knockouts, Blazin' moves, time fought, wins per fighter."; break;
+                case RestoreRow: line1 = "Put back an earlier copy of your saves or settings. The game keeps the last 5 of each."; break;
+                case OpenFolder: line1 = "Opens the folder in your file manager. Left / right: the game folder, screenshots (F12) or your saves."; break;
                 case UpdateCheckRow: line1 = "When the launcher opens, asks GitHub whether a newer version is out and offers its download page. Nothing is installed by itself."; break;
                 case Report:
                     line1 = reportNote.empty() ? "Zips the game's logs, your settings and a description of your PC (no game files), then opens the bug report page."

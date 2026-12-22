@@ -27,7 +27,7 @@ import re
 FN = "        void applyCheats(uint8_t *rdram)\n"
 MARK = "        // The in-game menu's cheats (cheats_patch.py"
 CALL = "                    applyCheats(runtime ? runtime->memory().getRDRAM() : nullptr);\n"
-if FN in s and "cheats v4" not in s:
+if FN in s and "cheats v5" not in s:
     # an older version: take out its function (its comment up to the function that follows it)
     a = s.index(MARK)
     b = s.index("\n        }\n", s.index(FN)) + len("\n        }\n")
@@ -37,19 +37,19 @@ if FN in s and "cheats v4" not in s:
 # the declarations (both, once)
 s = re.sub(r"std::atomic<int> g_ps2xCheats\{0\};[^\n]*\n", "", s)
 s = re.sub(r"std::atomic<float> g_ps2xTraining\[8\];[^\n]*\n", "", s)
-s = re.sub(r"std::atomic<int> g_ps2xFight\[4\];[^\n]*\n", "", s)
+s = re.sub(r"std::atomic<int> g_ps2xFight\[\d+\];[^\n]*\n", "", s)
 anchor = "namespace ps2_stubs\n{"
 assert s.count(anchor) == 1
 s = s.replace(anchor, '''std::atomic<int> g_ps2xCheats{0}; // the in-game menu's Cheats page (cheats_patch.py): 1 unlock all, 2 health, 4 momentum, 8 story select, 16 training numbers, 32 player 2 health
 std::atomic<float> g_ps2xTraining[8]; // training overlay: player 1 health, maximum, cap, momentum, then the same for player 2
-std::atomic<int> g_ps2xFight[4]; // achievements: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state (2 on)
+std::atomic<int> g_ps2xFight[6]; // achievements and stats: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state (2 on), player 1 and player 2 pinning (8)
 ''' + anchor, 1)
 if FN not in s:
     old = '''        void applyScriptState(PadInputState &state)
         {
 '''
     assert s.count(old) == 1
-    s = s.replace(old, '''        // The in-game menu's cheats (cheats_patch.py, cheats v4), written into the game's memory once a frame, and the
+    s = s.replace(old, '''        // The in-game menu's cheats (cheats_patch.py, cheats v5), written into the game's memory once a frame, and the
         // fighters' numbers, published every frame for the training overlay and the achievements. HUD blocks: player 1 at 0x2301B0, player 2 at 0x230E88;
         // +0 health, +4 maximum, +8 the cap health recovers to, +0x10 momentum (0..100); floats.
         void applyCheats(uint8_t *rdram)
@@ -94,6 +94,9 @@ if FN not in s:
                 g_ps2xFight[1].store(ids[1], std::memory_order_relaxed);
                 g_ps2xFight[2].store(type, std::memory_order_relaxed);
                 g_ps2xFight[3].store(rdram[0x2303CBu], std::memory_order_relaxed);
+                // each side's state byte (HUD block +0x209): 8 while that fighter is pinning the other
+                g_ps2xFight[4].store(rdram[0x2303B9u], std::memory_order_relaxed);
+                g_ps2xFight[5].store(rdram[0x231091u], std::memory_order_relaxed);
             }
         }
 

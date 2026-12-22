@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <set>
 #include <deque>
 #include <atomic>
 #include <chrono>
@@ -2343,6 +2344,39 @@ void GSGpuRendererImpl::submit(GSCpuBackend &cpu, const GSPrimitiveBatch &prim)
         }
     }
 
+    {
+        // PS2X_GPU_COPYLOG=1: each new kind of draw that reads a picture the GPU drew (a copy, a blur, a blend of
+        // frames), once: where it draws and reads, the filtering, the blend and the first two corners
+        static const bool s_copyLog = []() { const char *v = std::getenv("PS2X_GPU_COPYLOG"); return v && v[0] == '1'; }();
+        static std::set<std::array<uint64_t, 4>> s_seen;
+        {
+            // and the screen offset (XYOFFSET, 1/16 pixel) each drawn surface is used with
+            static std::set<std::pair<uint32_t, uint32_t>> s_ofs;
+            if (s_copyLog && s_ofs.size() < 64u &&
+                s_ofs.insert({ctx.frame.fbp, static_cast<uint32_t>(ctx.xyoffset.ofx) | (static_cast<uint32_t>(ctx.xyoffset.ofy) << 16)}).second)
+                std::fprintf(stderr, "[copylog] offset fb=%x ofx=%d ofy=%d (1/16 px)\n", ctx.frame.fbp, ctx.xyoffset.ofx, ctx.xyoffset.ofy);
+        }
+        if (s_copyLog && texSurface && s_seen.size() < 200u)
+        {
+            const GSTex0Reg &tex = ctx.tex0;
+            const std::array<uint64_t, 4> key{ctx.frame.fbp | (static_cast<uint64_t>(tex.tbp0) << 16),
+                                              static_cast<uint64_t>(state.linearFilter) | (static_cast<uint64_t>(sprite) << 1) |
+                                                  (static_cast<uint64_t>(state.prim.abe) << 2),
+                                              ctx.alpha, static_cast<uint64_t>(prim.vertexCount > 0 ? prim.vertices[0].u : 0)};
+            if (s_seen.insert(key).second)
+            {
+                const GSVertex &a = prim.vertices[0];
+                const GSVertex &b = prim.vertices[prim.vertexCount > 1 ? 1 : 0];
+                std::fprintf(stderr,
+                             "[copylog] fb=%x/%u psm=%x <- tex=%x/%u psm=%x %ux%u linear=%d sprite=%d fst=%d abe=%d alpha=%llx fix=%u "
+                             "v0=(%.1f,%.1f uv %u,%u) v1=(%.1f,%.1f uv %u,%u) ofs=(%d,%d) n=%u\n",
+                             ctx.frame.fbp, ctx.frame.fbw, ctx.frame.psm, tex.tbp0, tex.tbw, tex.psm, state.textureWidth, state.textureHeight,
+                             state.linearFilter ? 1 : 0, sprite ? 1 : 0, state.prim.fst ? 1 : 0, state.prim.abe ? 1 : 0,
+                             static_cast<unsigned long long>(ctx.alpha & 0xFFull), static_cast<unsigned>((ctx.alpha >> 32) & 0xFFu),
+                             a.x, a.y, a.u, a.v, b.x, b.y, b.u, b.v, ctx.xyoffset.ofx >> 4, ctx.xyoffset.ofy >> 4, prim.vertexCount);
+            }
+        }
+    }
     int scissor[4] = {ctx.scissor.x0, ctx.scissor.y0, ctx.scissor.x1, ctx.scissor.y1};
     scissor[2] = std::min<int>(scissor[2], static_cast<int>(color->width) - 1);
     scissor[3] = std::min<int>(scissor[3], static_cast<int>(color->height) - 1);
@@ -2681,6 +2715,44 @@ void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &
                          static_cast<unsigned long long>(request.dispfb1), static_cast<unsigned long long>(request.display1),
                          static_cast<unsigned long long>(request.dispfb2), static_cast<unsigned long long>(request.display2),
                          static_cast<unsigned long long>(request.smode2));
+        }
+    }
+    // PS2X_PERF_LOG: how often the game itself finishes a new picture. A present that shows a different
+    // buffer (or, for a single-buffered game, follows new draws) is a new game frame; at 60 vsyncs a game
+    // running at 30 shows 30 here, and an uneven mix (some 60, some 30) is the stutter players notice.
+    {
+        static const bool s_flipLog = std::getenv("PS2X_PERF_LOG") != nullptr;
+        if (s_flipLog)
+        {
+            static uint64_t s_lastFb = ~0ull, s_lastDraws = 0;
+            static int s_presents = 0, s_flips = 0, s_newDraws = 0, s_repeatRun = 0, s_longestRepeat = 0, s_repeats2 = 0;
+            static auto s_t0 = std::chrono::steady_clock::now();
+            const uint64_t fb = (request.dispfb1 & 0x1FFull) | ((request.dispfb2 & 0x1FFull) << 16);
+            ++s_presents;
+            const bool flipped = fb != s_lastFb, drew = m_draws != s_lastDraws;
+            if (flipped)
+                ++s_flips;
+            if (drew)
+                ++s_newDraws;
+            if (flipped)
+            {
+                if (s_repeatRun >= 2)
+                    ++s_repeats2;
+                s_longestRepeat = std::max(s_longestRepeat, s_repeatRun);
+                s_repeatRun = 0;
+            }
+            else
+                ++s_repeatRun;
+            s_lastFb = fb;
+            s_lastDraws = m_draws;
+            const auto now = std::chrono::steady_clock::now();
+            if (std::chrono::duration<double>(now - s_t0).count() >= 1.0)
+            {
+                std::fprintf(stderr, "[flips] presents=%d buffer_flips=%d with_new_draws=%d held_2+=%d longest_hold=%d\n", s_presents,
+                             s_flips, s_newDraws, s_repeats2, s_longestRepeat);
+                s_presents = s_flips = s_newDraws = s_repeats2 = s_longestRepeat = 0;
+                s_t0 = now;
+            }
         }
     }
     const bool en1 = (pmode & 1ull) != 0ull, en2 = (pmode & 2ull) != 0ull;
