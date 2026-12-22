@@ -47,6 +47,19 @@ A controller works as on the console. These are the default keys:
 | F11, or double-click the mouse | Fullscreen on or off |
 | F1 | Settings panel |
 
+### Two to four players
+
+Connect a controller for each player. The first one to press a button is player 1. Every other controller joins as the
+next free player when it presses a button by itself, so pressing Start where the game says "PRESS START" is enough.
+Tag Team and Free For All take up to four players; the computer plays the fighters nobody picks. In a tag team match you
+can also share a side against the computer.
+
+**One controller and a keyboard:** set **Keyboard plays** to Player 2 under More options in the launcher. The controller
+is then player 1 and the keyboard player 2. Otherwise the keyboard plays player 1, together with the first controller.
+
+All controllers use the same button mapping. If one disconnects during a fight the game pauses; press a button on it
+once it is back. To swap players, unplug the controllers and press a button on player 1's first.
+
 ### Changing the buttons
 
 Open **Controls** in the launcher, or in the settings panel while playing. Each PS2 button has a keyboard key
@@ -60,7 +73,7 @@ arrows, A / Enter and B / Backspace, so a mapping can never lock you out of it.
 
 ### Vibration
 
-A controller that can rumble does so when the game asks for it. Set how strongly (Off, Low, Medium, Full) with
+A controller that can rumble does so when the game asks for it, each player's own. Set how strongly (Off, Low, Medium, Full) with
 **VIBRATION** in the settings panel or on the launcher's main page.
 
 ### Steam Deck

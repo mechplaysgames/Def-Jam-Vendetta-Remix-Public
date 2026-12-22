@@ -27,7 +27,7 @@ extern std::atomic<bool> g_ps2xPaused;                // EeScheduler.cpp (pause_
 void ps2xGpuSetTexSharp(uint32_t mode, uint32_t cap); // gs_gpu_renderer.cpp
 void ps2xToggleFullscreen();                          // realfullscreen_patch.py
 bool ps2xReadGlfwGamepad(uint16_t &pressedMask, float &lx, float &ly, float &rx, float &ry); // Pad.cpp
-bool ps2xReadGlfwGamepadRaw(unsigned char buttons[15], float axes[6]);                        // Pad.cpp (controls_patch.py)
+bool ps2xReadGlfwGamepadRaw(unsigned char buttons[15], float axes[6], int player);                       // Pad.cpp (controls_patch.py)
 void ps2xRumbleEnable(bool on);                                                              // ps2_rumble.cpp (rumble_patch.py)
 bool ps2xRumbleEnabled();
 void ps2xRumbleSetLevel(int level); // 0 off, 1 low, 2 medium, 3 full
@@ -37,7 +37,7 @@ extern std::atomic<int> g_ps2xVolSfx;
 extern std::atomic<int> g_ps2xCheats; // Pad.cpp (cheats_patch.py), a bit mask: 1 unlock all, 2 health, 4 momentum, 8 story select,
                                       // 16 training numbers, 32 player 2 health
 extern std::atomic<float> g_ps2xTraining[8]; // Pad.cpp: player 1 health, maximum, cap, momentum, then player 2's
-extern std::atomic<int> g_ps2xFight[6];      // Pad.cpp: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state, P1 / P2 pinning (8)
+extern std::atomic<int> g_ps2xFight[7];      // Pad.cpp: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state, P1 / P2 pinning (8), fighters in the match
 extern std::atomic<bool> g_ps2xInFight;      // gs_gpu_renderer.cpp: the fight HUD is on screen (told apart in 16:9)
 void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now);
 
@@ -142,7 +142,7 @@ namespace
     {
         unsigned char b[15] = {};
         float a[6] = {0.f, 0.f, 0.f, 0.f, -1.f, -1.f};
-        const bool ok = ps2xReadGlfwGamepadRaw(b, a);
+        const bool ok = ps2xReadGlfwGamepadRaw(b, a, 0);
         for (int i = 0; i < 15; ++i)
             out[i] = ok ? b[i] : 0u;
         out[15] = ok && a[4] > 0.5f ? 1u : 0u;
@@ -915,6 +915,13 @@ namespace
         a.inFight = false;
         const int p1 = g_ps2xFight[0].load(std::memory_order_relaxed), p2 = g_ps2xFight[1].load(std::memory_order_relaxed);
         const bool story = g_ps2xFight[2].load(std::memory_order_relaxed) == 2;
+        // with 3 or 4 fighters player 2 may be a team mate, or down while the fight goes on: only one-on-one counts
+        const int fighters = g_ps2xFight[6].load(std::memory_order_relaxed);
+        if (!story && fighters > 2)
+        {
+            std::fprintf(stderr, "[achievements] a match with %d fighters: not counted\n", fighters);
+            return;
+        }
         const bool danger = v[0] <= 0.5f && v[2] > 0.5f; // player 1's health gone, the cap not: in danger
         std::fprintf(stderr, "[achievements] fight %s after %.0f s (%s, fighters %d vs %d%s%s)\n", p2Out && !p1Out ? "won" : "lost",
                      a.fightSecs, story ? "Story" : "not Story", p1, p2, danger ? ", in danger" : "", a.cheated ? ", cheats on: not counted" : "");

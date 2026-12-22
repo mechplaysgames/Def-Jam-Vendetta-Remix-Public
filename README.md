@@ -13,6 +13,22 @@ no emulator. Built with [PS2Recomp](https://github.com/ran-j/PS2Recomp).
 |---|---|---|
 | ![A fight at 4K in widescreen](docs/screenshots/fight.jpg) | ![Close-up during a fight](docs/screenshots/closeup.jpg) | ![The in-game settings panel](docs/screenshots/settings.jpg) |
 
+## Testers wanted
+
+Two to four player matches are new in v0.2.7-test, and so far they have only been tried with simulated controllers.
+If you have two or more real controllers, please play a match and tell us:
+
+- Did every player join with a press of Start, and did each controller move the right fighter?
+- Did vibration go to the right controller?
+- What happened when you unplugged a controller and plugged it back in?
+- Your system (Linux or Windows), your graphics card and which controllers you used.
+
+Only have one controller? The keyboard can be player 2 (launcher: More options > Keyboard plays). Reports from real
+Windows PCs, AMD or Intel graphics cards and the Steam Deck help just as much, also when everything works.
+
+**[Tell us how it went](https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/issues/new/choose)**, and see
+[TESTING.md](TESTING.md) for more to try.
+
 ## Quick start (Linux)
 
 1. Download `defjam-vendetta-linux-x86_64.tar.gz` from the
@@ -33,7 +49,7 @@ Windows, terminal installs and older systems are covered under [Install](#instal
 
 **Play your way**
 - A launcher with your own cover art, and an in-game settings panel (F1, or press both sticks in)
-- Keyboard and controller, button mapping, Xbox / Switch button prompts, and four vibration strengths
+- One to four players, keyboard and controllers, button mapping, Xbox / Switch button prompts, and four vibration strengths
 - Separate music and sound-effect volume, skip intro movies, pause when the window loses focus, and no mouse
   pointer over the game in full screen
 
@@ -55,7 +71,7 @@ Windows, terminal installs and older systems are covered under [Install](#instal
 ## Status
 
 **Early test build.** Battle mode plays at full speed and saving works on the machine it was developed on
-(Bazzite, NVIDIA). Story mode and two players are less tested, and Windows has only been run under Proton.
+(Bazzite, NVIDIA). Story mode has been played to the end once, more than one player is new, and Windows has only been run under Proton.
 New test builds come out **once a week**; see the [changelog](CHANGELOG.md) for what each one changed.
 
 ## Install
@@ -112,7 +128,7 @@ several hours of graphics-card time, so it is best left overnight. Each extra ca
 - **Windows:** only run under Proton so far. A fight holds 60 fps at "4K + smoother edges", but the sound falls
   behind during fights and probably crackles.
 - **Hardware:** only tested on an NVIDIA card. AMD and Intel cards are untested.
-- **Story mode** (including saving its progress) and **two players** are less tested than Battle mode.
+- **Two to four players** is new and less tested than playing alone.
 
 ## Reporting a problem
 

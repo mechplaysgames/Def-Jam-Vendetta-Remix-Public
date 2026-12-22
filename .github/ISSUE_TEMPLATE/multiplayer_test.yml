@@ -1,0 +1,32 @@
+name: Multiplayer test
+description: You played with two to four controllers. Tell us how it went, also when everything worked
+body:
+  - type: textarea
+    id: how
+    attributes:
+      label: How it went
+      description: >
+        Did every player join with a press of Start? Did each controller move the right fighter, and did vibration go to
+        the right one? What happened when you unplugged one and plugged it back in?
+    validations:
+      required: true
+  - type: input
+    id: controllers
+    attributes:
+      label: Players and controllers
+      description: How many players, which controllers (or the keyboard), and by cable or Bluetooth.
+      placeholder: "3 players: DualSense by cable, Xbox Series by Bluetooth, keyboard"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and graphics card
+      placeholder: "Windows 11, RTX 3060; Bazzite 43, RX 7800 XT; Steam Deck ..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log file (if something went wrong)
+      description: Drag `run.log` from the game folder here. It is replaced on every start. Do not attach game files.

@@ -453,9 +453,15 @@ Key fixes (scripts in `tools/scripts/`, applied by `apply_runtime_patches.sh`):
 - Graphics: GIF IMAGE transfers continue across PATH3 DMA packets (`path3carry`, striped movie) and across
   VIF1 DIRECT commands (`vifdirect`, garbled small font); field-display auto mode (`fielddisplay*`);
   4:3 presentation with 480-line NTSC crop (`aspect`, `PS2X_ASPECT=4:3|16:9|native`).
-- Input: single controller on port 0 (`padport`, `PS2X_PAD_PORTS=2` for two), 0x79 ID in pressure mode,
+- Input: player 1 on port 0, players 2 to 4 on slots 0 to 2 of a multitap on port 1 (`twopads`, `multitap`, 2026-12-22;
+  before them port 1 was always empty). The game numbers its pads port * 4 + slot and only reads pad 0 while port 0 has
+  no multitap (`sub_001AFF70`). `tools/input/ps2x_players.h` decides whose controller is whose and says why; its checks
+  are `tools/test/test_players.cpp`. Players 2 to 4 are connected only while they have a controller (`PS2X_PAD_PORTS=1`
+  never, `=2` to `=4` that many always). The press that joins a player is given to the game again once it has set the
+  controller up. `PS2X_KEYBOARD_PLAYER=2` gives the keys to player 2 (`keyboardplayer`). `claude_ctl/pad2.txt` to
+  `pad4.txt` are `pad.txt` for the other players. 0x79 ID in pressure mode,
   gamepads read via GLFW from any slot with XInput-layout auto-mapping (`glfwpad`, `PS2X_GAMEPAD_DB`).
-- UI: Runtime Debugger hidden by default (F1 toggles, `PS2X_DEBUGGER=1`).
+- UI: the Runtime Debugger is only there with `PS2X_DEBUGGER=1` (then F1 toggles it too; `debugpanel`, `debugkey`).
 
 Debug aids: `PS2X_MPEG_TRACE`, `PS2X_PAD_TRACE`, `PS2X_CD_TRACE`, `PS2X_PERF_LOG`, `PS2X_SEMA_TRACE`,
 `PS2X_DUMP_RAM=path`, **F2** = GS capture (`gs_capture.txt` + `gs_vram.bin`), `PS2X_CALL_TRACE=1` (guest
@@ -463,9 +469,10 @@ calls after a disc sector is read), `PS2X_AUDIO_DUMP=1` (SPU2 output and host ou
 `PS2X_SPU2_STATS=1` (mix clipping, voices, volumes), `PS2X_TIMER_TRACE=1` (EE timer setup), interrupt
 rates on the perf line, `PS2X_MOVIE_RATE_TEST=1` (diagnostic only).
 
-Known issues: story mode and two players are untested. Saving checked 2026-12-02 in Battle mode: a new user is
+Known issues: two to four players were checked with scripted presses and simulated controllers (2026-12-22), not yet
+with real ones. Saving checked 2026-12-02 in Battle mode: a new user is
 written to `disc/mc0/BASLUS-20639GAMEDATA/user0N` after its first finished match (not on creation) and loads on
-the next start; story-mode saving is untested. Fixed earlier: the crowd / DJ speed and the music and
+the next start. Fixed earlier: the crowd / DJ speed and the music and
 fight audio crackle (2026-11-30 timing and audio fixes; fight audio confirmed by ear 2026-12-02), and the fight HUD
 (`zte_patch.py`, TEST.ZTE=0 = no depth test).
 

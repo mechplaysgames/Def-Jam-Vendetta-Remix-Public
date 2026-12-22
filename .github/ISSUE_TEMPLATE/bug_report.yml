@@ -25,8 +25,8 @@ body:
   - type: input
     id: system
     attributes:
-      label: Linux system
-      placeholder: "Bazzite 43, Fedora 43, Ubuntu 24.04, SteamOS 3.7 ..."
+      label: System
+      placeholder: "Bazzite 43, Fedora 43, Ubuntu 24.04, SteamOS 3.7, Windows 11 24H2 ..."
     validations:
       required: true
   - type: input
@@ -36,12 +36,19 @@ body:
       placeholder: "NVIDIA RTX 4090, driver 580; AMD RX 7800 XT, Mesa 25.2 ..."
     validations:
       required: true
+  - type: input
+    id: controllers
+    attributes:
+      label: Controllers
+      description: How many players, and which controllers (or the keyboard) they used. Say if they were connected by cable or Bluetooth.
+      placeholder: "2 players: DualSense by cable, Xbox Series by Bluetooth"
   - type: dropdown
     id: install
     attributes:
       label: How you installed it
       options:
-        - Ready-made program from the release page
+        - Linux download from the release page
+        - Windows download from the release page
         - install.sh, which downloaded the ready-made program
         - Built from source
     validations:

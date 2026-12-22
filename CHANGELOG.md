@@ -3,6 +3,19 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
+## v0.2.7-test, 2026-12-22
+
+- New: two to four players, each with their own controller and vibration. Until now the game was only ever told about one
+  controller, so nobody else could join. See "Two to four players" in [GUIDE.md](GUIDE.md)
+- New: with one controller, the keyboard can play player 2 (launcher: More options > Keyboard plays)
+- New: when no window can be opened (no screen, or a graphics driver without OpenGL 3.3), the launcher and the game now
+  say so instead of crashing
+- Fixed: F1 opened a developer window behind the settings panel, which stayed over the game afterwards
+- Changed: the game's window is called "Def Jam Vendetta"
+- Fixed: the menus filled `run.log` with one endless line about the memory card
+- Fixed: Battle matches with three or four fighters no longer count in your stats and achievements. Player 2 can be
+  your team mate there, so a team mate going down was counted as your win
+
 ## v0.2.6-test, 2026-12-21
 
 - Fixed: the settings backup said it failed (and old copies piled up) when there was no `achievements.cfg` or

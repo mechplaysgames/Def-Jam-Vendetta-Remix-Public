@@ -86,8 +86,9 @@ a switch for each.
 
 - Does it build, and does it start? If not, that is the most useful report of all.
 - Menus, Battle mode fights on each stage, Survival, the tutorial movies.
-- Story mode, including saving its progress, and two players. These are barely tested. (Saving and loading a
-  user in Battle mode has been checked and works; saves are in `disc/mc0/`.)
+- Two to four players with real controllers (new): joining, vibration on the right controller, unplugging one, and one
+  controller with the keyboard as player 2.
+- Story mode with each of the four story fighters. (It has been played to the end once. Saves are in `disc/mc0/`.)
 - Controllers other than PlayStation-style and 8BitDo pads.
 - Resolution steps, widescreen and 4:3, fullscreen and windowed.
 - Sound: music, effects, crowd, movie audio.

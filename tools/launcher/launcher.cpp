@@ -3,6 +3,7 @@
 // Build: tools/launcher/build_launcher.sh (inside the ps2dev distrobox). Run on the host: ./DefJamLauncher
 #include "raylib.h"
 #include "../input/ps2x_controls.h"
+#include "ps2x_window_check.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -56,7 +57,7 @@ static inline int ps2xUnsetEnv(const char *name) { return _putenv_s(name, ""); }
 extern "C" int glfwJoystickIsGamepad(int jid);
 
 #ifndef DJV_VERSION
-#define DJV_VERSION "v0.2.6-test" // shown in the launcher's status bar; update for each release
+#define DJV_VERSION "v0.2.7-test" // shown in the launcher's status bar; update for each release
 #endif
 
 namespace
@@ -80,6 +81,7 @@ namespace
         int sfxvol = 100;   // sound effects, percent (PS2X_VOL_SFX)
         int fps = 0;        // frame-rate counter in the corner (PS2X_FPS_COUNTER)
         int focuspause = 1; // pause while the game window is in the background (PS2X_FOCUS_PAUSE)
+        int keyboardplayer = 1; // 2: the keys play player 2 when player 1 has a controller (PS2X_KEYBOARD_PLAYER)
         int skipintro = 0;  // skip the EA logo and the intro movie (PS2X_SKIP_INTRO)
         int updatecheck = 1; // look on GitHub for a newer release when the launcher opens
         int hidecursor = 1; // no mouse pointer over the game in full screen (PS2X_HIDE_CURSOR)
@@ -738,6 +740,7 @@ namespace
                 else if (!std::strcmp(key, "fps")) s.fps = value;
                 else if (!std::strcmp(key, "focuspause")) s.focuspause = value;
                 else if (!std::strcmp(key, "skipintro")) s.skipintro = value;
+                else if (!std::strcmp(key, "keyboardplayer")) s.keyboardplayer = value;
                 else if (!std::strcmp(key, "updatecheck")) s.updatecheck = value;
                 else if (!std::strcmp(key, "hidecursor")) s.hidecursor = value;
                 else if (!std::strcmp(key, "achtoasts")) s.achtoasts = value;
@@ -767,6 +770,7 @@ namespace
         s.fps = s.fps ? 1 : 0;
         s.focuspause = s.focuspause ? 1 : 0;
         s.skipintro = s.skipintro ? 1 : 0;
+        s.keyboardplayer = s.keyboardplayer == 2 ? 2 : 1;
         s.updatecheck = s.updatecheck ? 1 : 0;
         s.hidecursor = s.hidecursor ? 1 : 0;
         s.achtoasts = s.achtoasts ? 1 : 0;
@@ -781,6 +785,7 @@ namespace
                          s.aspect, s.renderer, s.perf, s.sharp);
             std::fprintf(f, "texhd=%d\nmoviehd=%d\nmovie60=%d\nsfxgauss=%d\nprompts=%d\nunlock=%d\n", s.texhd, s.moviehd, s.movie60, s.sfxgauss, s.prompts, s.unlock);
             std::fprintf(f, "vibration=%d\nmusicvol=%d\nsfxvol=%d\nfps=%d\nfocuspause=%d\nskipintro=%d\n", s.vibration, s.musicvol, s.sfxvol, s.fps, s.focuspause, s.skipintro);
+            std::fprintf(f, "keyboardplayer=%d\n", s.keyboardplayer);
             std::fprintf(f, "updatecheck=%d\nhidecursor=%d\nachtoasts=%d\nrecording=%d\n", s.updatecheck, s.hidecursor, s.achtoasts, s.recording);
             std::fclose(f);
         }
@@ -1480,6 +1485,7 @@ namespace
         setenv("PS2X_FPS_COUNTER", s.fps ? "1" : "0", 1);
         setenv("PS2X_FOCUS_PAUSE", s.focuspause ? "1" : "0", 1);
         setenv("PS2X_SKIP_INTRO", s.skipintro ? "1" : "0", 1);
+        setenv("PS2X_KEYBOARD_PLAYER", s.keyboardplayer == 2 ? "2" : "1", 1);
         setenv("PS2X_HIDE_CURSOR", s.hidecursor ? "1" : "0", 1);
         setenv("PS2X_ACH_TOASTS", s.achtoasts ? "1" : "0", 1);
         setenv("PS2X_RECORDING", s.recording ? "1" : "0", 1);
@@ -1542,7 +1548,10 @@ int main(int argc, char **argv)
     const int W = 960, H = 600;
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
     SetTraceLogLevel(LOG_WARNING);
-    InitWindow(W, H, "Def Jam Vendetta - Launcher");
+    {
+        ps2x_window::Check check;
+        InitWindow(W, H, "Def Jam Vendetta - Launcher");
+    }
     // Everything is laid out for 960 x 600 and drawn twice that size where the screen has room (a smaller
     // screen gets the largest size that fits). PS2X_LAUNCHER_SCALE=<number> picks the size.
     float uiScale = 2.0f;
@@ -1613,10 +1622,10 @@ int main(int argc, char **argv)
     const int nPrompts[3] = {1, countFiles("textures_prompts/xbox", ".png"), countFiles("textures_prompts/switch", ".png")};
 
     enum Item { Play, Resolution, Display, Aspect, Sharpen, Renderer, Controls, Options, Extras, Quit, HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Report,
-                Rumble, MusicVol, SfxVol, Fps, FocusPause, SkipIntro, UpdateCheckRow, HideCursor, AchToasts, RecordingRow, AchRow, StatsRow, RestoreRow, OpenFolder, Back };
+                Rumble, MusicVol, SfxVol, Fps, FocusPause, SkipIntro, KeyboardRow, UpdateCheckRow, HideCursor, AchToasts, RecordingRow, AchRow, StatsRow, RestoreRow, OpenFolder, Back };
     static const Item kMainPage[] = {Play, Resolution, Display, Aspect, Sharpen, Renderer, MusicVol, SfxVol, Rumble, Controls, Options, Extras, Quit};
     static const Item kExtrasPage[] = {HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Report, Back};
-    static const Item kOptionsPage[] = {Fps, FocusPause, SkipIntro, HideCursor, AchToasts, RecordingRow, UpdateCheckRow, AchRow, StatsRow, RestoreRow, OpenFolder, Back};
+    static const Item kOptionsPage[] = {KeyboardRow, Fps, FocusPause, SkipIntro, HideCursor, AchToasts, RecordingRow, UpdateCheckRow, AchRow, StatsRow, RestoreRow, OpenFolder, Back};
     const int kMainCount = static_cast<int>(sizeof(kMainPage) / sizeof(kMainPage[0]));
     const int kExtrasCount = static_cast<int>(sizeof(kExtrasPage) / sizeof(kExtrasPage[0]));
     const int kOptionsCount = static_cast<int>(sizeof(kOptionsPage) / sizeof(kOptionsPage[0]));
@@ -2078,8 +2087,8 @@ int main(int argc, char **argv)
             Layout L;
             float y = 146.0f;
             const auto head = [&](const char *t) { L.heads.emplace_back(y, t); y += 20.0f; };
-            // More options has 11 rows: a little tighter, so its help text stays clear of the status bar
-            const float rowH = opt ? 23.0f : 25.0f, rowStep = opt ? 25.0f : 27.0f;
+            // More options has 13 rows: a little tighter, so its help text stays clear of the status bar
+            const float rowH = opt ? 21.5f : 25.0f, rowStep = opt ? 23.0f : 27.0f;
             const auto row = [&]() { L.r.push_back(Rectangle{ui::kX, y, ui::kW, rowH}); y += rowStep; };
             if (!ext && !opt)
             {
@@ -2112,10 +2121,10 @@ int main(int argc, char **argv)
                 else
                 {
                     head("IN THE GAME");
-                    for (int i = 0; i < 7; ++i)
+                    for (int i = 0; i < 8; ++i)
                         row();
                     head("YOUR FILES");
-                    for (int i = 0; i < count - 8; ++i)
+                    for (int i = 0; i < count - 9; ++i)
                         row();
                 }
                 y += 10.0f;
@@ -2198,6 +2207,7 @@ int main(int argc, char **argv)
             case Fps: s.fps ^= 1; break;
             case FocusPause: s.focuspause ^= 1; break;
             case SkipIntro: s.skipintro ^= 1; break;
+            case KeyboardRow: s.keyboardplayer = 3 - s.keyboardplayer; break;
             case UpdateCheckRow: s.updatecheck ^= 1; break;
             case HideCursor: s.hidecursor ^= 1; break;
             case AchToasts: s.achtoasts ^= 1; break;
@@ -2345,6 +2355,7 @@ int main(int argc, char **argv)
             case Back: label = "Back"; break;
             case Fps: label = "FPS counter"; kind = Toggle; number = s.fps; break;
             case FocusPause: label = "Pause in the background"; kind = Toggle; number = s.focuspause; break;
+            case KeyboardRow: label = "Keyboard plays"; std::snprintf(value, sizeof(value), "Player %d", s.keyboardplayer); break;
             case SkipIntro: label = "Skip intro movies"; kind = Toggle; number = s.skipintro; break;
             case UpdateCheckRow: label = "Check for updates"; kind = Toggle; number = s.updatecheck; break;
             case HideCursor: label = "Hide the mouse in full screen"; kind = Toggle; number = s.hidecursor; break;
@@ -2565,6 +2576,7 @@ int main(int argc, char **argv)
                 case Capture: line1 = "Saves every image the game draws to textures_dump/ for upscaling. Slower. Switches itself off after one run."; break;
                 case Fps: line1 = "Shows frames per second in the top-left corner while you play."; break;
                 case FocusPause: line1 = "Pauses the game and its sound while another window is in front (alt-tab), and carries on when you come back."; break;
+                case KeyboardRow: line1 = s.keyboardplayer == 2 ? "Player 1 uses the controller, player 2 the keyboard. Without a controller the keyboard is player 1." : "The keyboard plays player 1, together with the first controller. Choose Player 2 to share the game with one controller."; break;
                 case SkipIntro: line1 = "Starts at the title screen: the EA logo and the intro movie are skipped."; break;
                 case HideCursor: line1 = "No mouse pointer over the game in full screen. Moving the mouse shows it for 2 seconds."; break;
                 case RecordingRow: line1 = "For videos and streams: no FPS counter, pop-ups, notes or mouse over the game. Achievements still count."; break;
@@ -2635,13 +2647,15 @@ int main(int argc, char **argv)
             ui::say(fonts.bold, disc, x, y, size, ui::kMuted);
             x += ui::width(fonts.bold, disc, size) + 20.0f;
             std::string pad = "No controller";
+            int pads = 0;
             for (int p = 0; p < 4; ++p)
-                if (IsGamepadAvailable(p) && glfwJoystickIsGamepad(p))
+                if (IsGamepadAvailable(p) && glfwJoystickIsGamepad(p) && ++pads == 1)
                 {
                     const char *name = GetGamepadName(p);
                     pad = std::string("Controller: ") + (name && name[0] ? name : "connected");
-                    break;
                 }
+            if (pads > 1)
+                pad = std::to_string(pads) + " controllers";
             if (pad.size() > 44)
                 pad = pad.substr(0, 42) + "...";
             ui::say(fonts.bold, pad.c_str(), x, y, size, ui::kMuted);
