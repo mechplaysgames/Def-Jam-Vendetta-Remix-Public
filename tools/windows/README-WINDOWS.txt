@@ -11,12 +11,45 @@ You need your own copy of the game disc. None of the game's files are included.
 WHAT YOU NEED
 -------------
 - Windows 10 or 11, 64-bit
-- A graphics card with OpenGL 4.5 (any NVIDIA or AMD card from the last
-  ten years, or recent Intel graphics)
+- An NVIDIA GeForce GTX 950 or newer. See GRAPHICS CARDS below for AMD
+  and Intel.
 - Your disc dumped as an .iso or .chd file (the USA disc; the .iso is exactly
   2,216,034,304 bytes). A .chd is turned into an .iso in the game folder
   first, which takes a few minutes and 2.2 GB of space.
-- About 3 GB of free space, plus 2.2 GB more if the .iso is on another drive
+- About 3 GB of free space, or 5 GB if your disc file is a .chd or is on
+  another drive
+
+
+RECOMMENDED PC
+--------------
+For 1080p or 1440p:  NVIDIA RTX 2060, Ryzen 5 5600 or Core i5-12400,
+                     16 GB of memory
+For 4K:              NVIDIA RTX 3080, the same processor or faster,
+                     16 GB of memory
+
+These are estimates: the game has only been measured on one PC, with an
+RTX 4090, on Linux.
+
+The launcher starts at "4K + smoother edges". On a card below an RTX 3080,
+set RES to 2K or 1080p before you play, or to 720p on the oldest cards. The
+step called just "4K" is not lighter than "4K + smoother edges".
+
+
+GRAPHICS CARDS
+--------------
+The fast renderer needs OpenGL 4.5 and a feature called fragment shader
+interlock. Without it the game still starts, but the processor draws the
+picture, which was far too slow to play in our tests.
+
+- NVIDIA: GTX 950 or newer has it. The laptop GTX 950M and 960M do not.
+- AMD: probably too slow to play. We found no sign that AMD's Windows
+  driver offers this feature to OpenGL games. Nobody has tried it yet.
+- Intel: recent Intel graphics have it, but the game is untested there, and
+  built-in graphics may be too slow.
+
+To check yours, start the game once and open run.log in this folder. The line
+"fragment shader interlock is required; using the CPU renderer" means your
+card can't use the fast renderer.
 
 
 SETTING IT UP

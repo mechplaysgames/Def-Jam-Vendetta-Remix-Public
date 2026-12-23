@@ -81,9 +81,39 @@ New test builds come out **once a week**; see the [changelog](CHANGELOG.md) for 
 | | |
 |---|---|
 | System | 64-bit Linux (glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36, Bazzite, SteamOS 3.5 or newer), or Windows 10/11 (experimental) |
-| Graphics | OpenGL 4.5. The top resolution steps want a strong card |
-| Space | About 10 GB |
+| Graphics | NVIDIA GeForce GTX 950 or newer. AMD and Intel: see [Graphics cards](#graphics-cards) |
+| Space | Windows: about 3 GB, or 5 GB if your disc file is a `.chd` or on another drive. Linux: about 10 GB |
 | Game | Your own Def Jam Vendetta (USA) disc, dumped as `.iso` or `.chd` |
+
+### Recommended PC for Windows
+
+| | Minimum | For 1080p or 1440p | For 4K |
+|---|---|---|---|
+| Graphics | NVIDIA GTX 950 | NVIDIA RTX 2060 | NVIDIA RTX 3080 |
+| Processor | Not known yet | Ryzen 5 5600 or Core i5-12400 | The same or faster |
+| Memory | Not known yet | 16 GB | 16 GB |
+| **RES** in the launcher | 720p | 1080p or 2K | 4K + smoother edges |
+
+**These are estimates.** The game has only been measured on one PC (RTX 4090, Ryzen 9 7900X, on Linux), and nobody has
+reported from a real Windows PC yet. If yours is slower or faster than this suggests, please
+[tell us](https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/issues/new/choose).
+
+The launcher starts at "4K + smoother edges". On a card below the 4K column, set **RES** to 2K or 1080p before you
+play. The step called just "4K" is not lighter than "4K + smoother edges".
+
+### Graphics cards
+
+The fast renderer needs OpenGL 4.5 and a feature called fragment shader interlock. Without it the game still starts,
+but the processor draws the picture, which was far too slow to play in our tests.
+
+| Card | What to expect |
+|---|---|
+| NVIDIA GTX 950 or newer | Has the feature. Tested on an RTX 4090 only. The laptop GTX 950M and 960M are an older design without it |
+| AMD | **Probably too slow to play.** AMD's Linux driver (Mesa) does not offer the feature to OpenGL games, and we found no sign that its Windows driver does. This includes the Steam Deck. On Linux there is [something to try](TESTING.md#amd-cards-on-linux) |
+| Intel | Recent Intel graphics have the feature, but the game is untested there, and built-in graphics may be too slow |
+
+To check yours, start the game once and open `run.log` in the game folder. The line "fragment shader interlock is
+required; using the CPU renderer" means your card can't use the fast renderer.
 
 ### Linux, the easy way
 
@@ -127,7 +157,8 @@ several hours of graphics-card time, so it is best left overnight. Each extra ca
 
 - **Windows:** only run under Proton so far. A fight holds 60 fps at "4K + smoother edges", but the sound falls
   behind during fights and probably crackles.
-- **Hardware:** only tested on an NVIDIA card. AMD and Intel cards are untested.
+- **Hardware:** only tested on an NVIDIA card. AMD cards, the Steam Deck included, probably can't use the fast renderer,
+  and Intel is untested. See [Graphics cards](#graphics-cards).
 - **Two to four players** is new and less tested than playing alone.
 
 ## Reporting a problem

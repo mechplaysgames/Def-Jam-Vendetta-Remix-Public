@@ -79,8 +79,9 @@ A controller that can rumble does so when the game asks for it, each player's ow
 ### Steam Deck
 
 The first time the launcher starts on a Steam Deck it picks settings for the Deck's screen: full screen, 16:9,
-sharp, Xbox-style button prompts and a lower resolution step that keeps full speed. **HANDHELD SETTINGS** on the
-Extras page puts them back if you have changed them.
+sharp, Xbox-style button prompts and a lower resolution step. **HANDHELD SETTINGS** on the Extras page puts them
+back if you have changed them. The game has not been tried on a real Deck, and its AMD graphics probably can't use the
+fast renderer, so expect it to be too slow for now (see [Graphics cards](README.md#graphics-cards)).
 
 ## Changing settings while playing
 
