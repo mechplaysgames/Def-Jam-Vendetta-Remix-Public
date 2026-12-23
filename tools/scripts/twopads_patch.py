@@ -191,10 +191,11 @@ s = s[:a] + '''        if (port < 2u && data)
 decl = "void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now); // ps2_rumble.cpp\n"
 s = swap(s, decl, "void ps2xRumblePlayer(int player, uint8_t small, uint8_t large, const char *joystickName, int rank, double now); // ps2_rumble.cpp\n", "rumble decl")
 # stats and achievements: how many fighters are in the match (only one-on-one fights count)
-s = swap(s, "std::atomic<int> g_ps2xFight[6]; // achievements and stats: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state (2 on), player 1 and player 2 pinning (8)",
-         "std::atomic<int> g_ps2xFight[7]; // achievements and stats: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state (2 on), player 1 and player 2 pinning (8), fighters in the match", "fighters")
-s = swap(s, '                g_ps2xFight[5].store(rdram[0x231091u], std::memory_order_relaxed);\n',
-         '                g_ps2xFight[5].store(rdram[0x231091u], std::memory_order_relaxed);\n                int32_t others[2] = {-1, -1}; // the fighters of players 3 and 4 (0x236210, 0x236214): -1 without one\n                std::memcpy(others, rdram + 0x236210u, sizeof(others));\n                g_ps2xFight[6].store(2 + (others[0] >= 0) + (others[1] >= 0), std::memory_order_relaxed);\n', "fighters")
+s = swap(s, "std::atomic<int> g_ps2xFight[6]; // achievements and stats: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state (2 on), how the fight ended, (free)",
+         "std::atomic<int> g_ps2xFight[10]; // achievements and stats: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state (2 on), how the fight ended, (free), fighters in the match, player 3 and player 4 fighter (-1 none), player 2 is player 1's partner", "fighters")
+s = swap(s, "player 2 is player 1's partner\n", "player 2 is player 1's partner\nstd::atomic<float> g_ps2xOthers[6]; // player 3 health, maximum and cap, then player 4's\n", "others")
+s = swap(s, '                g_ps2xFight[4].store(rdram[0x237386u], std::memory_order_relaxed);\n',
+         '                g_ps2xFight[4].store(rdram[0x237386u], std::memory_order_relaxed);\n                int32_t others[2] = {-1, -1}; // the fighters of players 3 and 4 (0x236210, 0x236214): -1 without one\n                std::memcpy(others, rdram + 0x236210u, sizeof(others));\n                g_ps2xFight[6].store(2 + (others[0] >= 0) + (others[1] >= 0), std::memory_order_relaxed);\n                g_ps2xFight[7].store(others[0], std::memory_order_relaxed);\n                g_ps2xFight[8].store(others[1], std::memory_order_relaxed);\n                // the teams (0x2361E8 player 1, 0x2361EC player 2): the same number for partners\n                g_ps2xFight[9].store(std::memcmp(rdram + 0x2361E8u, rdram + 0x2361ECu, 4u) == 0 ? 1 : 0, std::memory_order_relaxed);\n                for (int i = 0; i < 2; ++i) // players 3 and 4: HUD blocks at 0x231B60 and 0x232838\n                {\n                    float hp[3];\n                    std::memcpy(hp, rdram + 0x231B60u + 0xCD8u * i, sizeof(hp));\n                    for (int k = 0; k < 3; ++k)\n                        g_ps2xOthers[i * 3 + k].store(hp[k], std::memory_order_relaxed);\n                }\n', "fighters")
 p.write_text(s)
 print("patched", p)
 
@@ -222,7 +223,7 @@ n = s.count("ps2xReadGlfwGamepadRaw(unsigned char buttons[15], float axes[6]);")
 assert n == 1, "runtime decl"
 s = s.replace("ps2xReadGlfwGamepadRaw(unsigned char buttons[15], float axes[6]); ", "ps2xReadGlfwGamepadRaw(unsigned char buttons[15], float axes[6], int player);")
 s = swap(s, "ps2xReadGlfwGamepadRaw(b, a);", "ps2xReadGlfwGamepadRaw(b, a, 0);", "menu call")
-s = swap(s, "g_ps2xFight[6]; ", "g_ps2xFight[7]; ", "fighters")
+s = swap(s, "g_ps2xFight[6]; ", "g_ps2xFight[10]; ", "fighters")
 p.write_text(s)
 print("patched", p)
 # (the check itself is in tools/menu/ingame_menu.inc, ps2xAchUpdate)

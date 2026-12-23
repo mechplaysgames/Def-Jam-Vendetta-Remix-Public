@@ -398,6 +398,10 @@ SPU2 stems, AutoDMA and SIF DMA traces, `PS2X_EE_CYCLE_SCALE`, `PS2X_IOP_CPI`) w
 script yet; `patches/runtime-snapshot-2026-11-30.patch.gz` is the full `git diff` of the PS2Recomp tree
 (base ccc1655) with everything applied (generated game code excluded), as a reference.
 
+Added 2026-12-22 (`fasttest_patch.py`): `PS2X_TEST_DRAW_EVERY=40` makes the CPU renderer draw only 3 of every 40
+vertical blanks, and lets the test player see a fight without the GPU renderer. For running several copies of the game
+at once on a machine without a graphics card (four copies: about 45 vsyncs a second each instead of 9).
+
 Fixed 2026-12-03, the sound thread returning to pc=0 in fights (`dispatchreentry_patch.py`). The sound thread
 (entry 0x1d6c20) runs per-tick callbacks; one, 0x1ceaf8, calls 0x1ceb18, which walks animation/sequence nodes
 whose handler 0x1cfdd8 calls 0x1ce110, which calls 0x1ceb18 again (the same chain appears with 0x1cebf0). When

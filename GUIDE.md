@@ -104,7 +104,7 @@ The launcher's main page has the same volume and vibration settings. Its **More 
   quietly), **Recording mode** (keeps the FPS counter, pop-ups, notes and mouse pointer off the screen; also in the
   settings panel) and Check for updates.
 - **Your files:** **Achievements** (all 24, which ones you have and when you got them, and your fights won),
-  **Stats** (wins and losses, streaks, pins, knockouts, time fought and wins with each fighter),
+  **Stats** (wins and losses, streaks, pins, knockouts, submissions, time fought and wins with each fighter),
   **Restore a backup** (see [Saving](#saving)) and **Open folder** (left / right picks the game folder, your
   screenshots or your saves, Enter opens it in your file manager).
 

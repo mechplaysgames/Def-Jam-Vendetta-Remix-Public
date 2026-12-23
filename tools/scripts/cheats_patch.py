@@ -42,7 +42,7 @@ anchor = "namespace ps2_stubs\n{"
 assert s.count(anchor) == 1
 s = s.replace(anchor, '''std::atomic<int> g_ps2xCheats{0}; // the in-game menu's Cheats page (cheats_patch.py): 1 unlock all, 2 health, 4 momentum, 8 story select, 16 training numbers, 32 player 2 health
 std::atomic<float> g_ps2xTraining[8]; // training overlay: player 1 health, maximum, cap, momentum, then the same for player 2
-std::atomic<int> g_ps2xFight[6]; // achievements and stats: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state (2 on), player 1 and player 2 pinning (8)
+std::atomic<int> g_ps2xFight[6]; // achievements and stats: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state (2 on), how the fight ended, (free)
 ''' + anchor, 1)
 if FN not in s:
     old = '''        void applyScriptState(PadInputState &state)
@@ -94,9 +94,9 @@ if FN not in s:
                 g_ps2xFight[1].store(ids[1], std::memory_order_relaxed);
                 g_ps2xFight[2].store(type, std::memory_order_relaxed);
                 g_ps2xFight[3].store(rdram[0x2303CBu], std::memory_order_relaxed);
-                // each side's state byte (HUD block +0x209): 8 while that fighter is pinning the other
-                g_ps2xFight[4].store(rdram[0x2303B9u], std::memory_order_relaxed);
-                g_ps2xFight[5].store(rdram[0x231091u], std::memory_order_relaxed);
+                // how the fight ended, from the game's own result (0x237386): 0x10 pin, 0x08 submission, 0x40 knockout;
+                // 0 until it's over
+                g_ps2xFight[4].store(rdram[0x237386u], std::memory_order_relaxed);
             }
         }
 

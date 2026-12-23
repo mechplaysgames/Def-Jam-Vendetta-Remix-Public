@@ -15,9 +15,9 @@ from pathlib import Path
 root = Path(sys.argv[1])
 pad = root / "ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp"
 s = pad.read_text()
-# an earlier version of the test player is taken out first (this one carries the marker "testbot v19")
+# an earlier version of the test player is taken out first (this one carries the marker "testbot v35")
 import re
-if "applyTestBot(" in s and "testbot v19" not in s:
+if "applyTestBot(" in s and "testbot v35" not in s:
     start = s.index("        // PS2X_TEST_BOT=1 and claude_ctl/bot.txt")
     # up to the end of applyTestBot only (other patches put their functions after it, e.g. cheats_patch.py)
     fn = s.index("        void applyTestBot(", start)
@@ -26,13 +26,13 @@ if "applyTestBot(" in s and "testbot v19" not in s:
         end += 1
     s = s[:start] + s[end:]
     s = re.sub(r"\n                    applyTestBot\(state[^\n]*\);", "", s)
-if "testbot v19" not in s:
+if "testbot v35" not in s:
     old = '''        void applyScriptState(PadInputState &state)
         {
 '''
     assert s.count(old) == 1
     s = s.replace(old, '''        // PS2X_TEST_BOT=1 and claude_ctl/bot.txt "1": a button-mashing test player on the first pad (testbot_patch.py,
-        // testbot v19). Def Jam Vendetta's pad: Square strike, X grapple (held: hard grapple), Triangle + direction
+        // testbot v35). Def Jam Vendetta's pad: Square strike, X grapple (held: hard grapple), Triangle + direction
         // throw while grappling, L1 pin or dodge, R1 block, right stick blaze.
         // PS2X_TEST_POKE=1: claude_ctl/poke.txt holds "<hex address> <b|w|f> <value>" lines, written into EE RAM at
         // every pad read while they are in the file (test tool, for finding what a memory value does)
@@ -110,33 +110,66 @@ if "testbot v19" not in s:
             if (!s_active || !g_ps2xInFight.load(std::memory_order_relaxed))
                 return; // only while a fight is on screen: never in the menus or on the screens after a fight
             // the health bar fractions (1 = full) of the left (P1) and right (P2) side of the HUD
+            // The opponent's numbers are read from player 2's HUD block (0x230E88). In a match with more than two
+            // fighters (0x236210: player 3's fighter, -1 without one) the opponent is the nearest one who isn't
+            // player 1's partner (0x2361E8 and 0x2361EC: the same number for partners): `foe` moves to their block.
+            static uint32_t s_foe = 0;
+            const uint32_t foe = s_foe;
             const auto bar = [&](uint32_t addr)
             {
                 float f = 1.0f;
+                if (addr >= 0x230E88u && addr < 0x231B60u)
+                    addr += foe;
                 if (rdram)
                     std::memcpy(&f, rdram + addr, sizeof(f));
                 return std::isfinite(f) ? f : 1.0f;
             };
-            // Being pinned ("TAP ANY BUTTON"): player 2's state byte (HUD block +0x209, 0x231091) is 8 while they pin
-            // player 1. Mash every face button, fast, until they let go (player 1's own byte, 0x2303B9, is 8 when
-            // the bot pins them).
-            if (rdram && rdram[0x231091u] == 8u)
+            static double s_foeAt = 0.0;
+            if (rdram && now >= s_foeAt)
+            {
+                s_foeAt = now + 1.0;
+                int32_t third = -1, fourth = -1;
+                std::memcpy(&third, rdram + 0x236210u, 4u);
+                std::memcpy(&fourth, rdram + 0x236214u, 4u);
+                const bool partner = std::memcmp(rdram + 0x2361E8u, rdram + 0x2361ECu, 4u) == 0;
+                float nearest = 1.0e9f;
+                uint32_t best = 0;
+                for (uint32_t i = 0; third >= 0 && i < (fourth >= 0 ? 3u : 2u); ++i)
+                {
+                    float x = 0.0f, z = 0.0f;
+                    std::memcpy(&x, rdram + 0x231234u + 0xCD8u * i, 4u);
+                    std::memcpy(&z, rdram + 0x23123Cu + 0xCD8u * i, 4u);
+                    const float ex = x - bar(0x23055Cu), ez = z - bar(0x230564u);
+                    if ((i > 0 || !partner) && ex * ex + ez * ez < nearest)
+                    {
+                        nearest = ex * ex + ez * ez;
+                        best = i * 0xCD8u;
+                    }
+                }
+                s_foe = best;
+            }
+            // Being held ("TAP ANY BUTTON"): the opponent's state flags (HUD block +0x208, 0x231090) have 0x80 while they
+            // pin player 1 and 0x800 in a submission hold. Mash every face button, fast, until they let go.
+            if (rdram && ((rdram[0x231090u + foe] & 0x80u) || (rdram[0x231091u + foe] & 8u)))
             {
                 static double s_pinLog = 0.0;
                 if (now >= s_pinLog)
-                    std::fprintf(stderr, "[testbot] pinned: mashing\\n");
+                    std::fprintf(stderr, "[testbot] held: mashing\\n");
                 s_pinLog = now + 2.0;
                 static const uint16_t kMash[] = {kPadBtnCross, kPadBtnSquare, kPadBtnCircle, kPadBtnTriangle};
-                const double m = std::fmod(now, 0.24);
-                if (std::fmod(m, 0.06) < 0.03)
-                    state.buttons = static_cast<uint16_t>(state.buttons & ~kMash[static_cast<int>(m / 0.06) & 3]);
+                // one frame down, one frame up, counted in the game's own frames (by the clock, presses got lost)
+                const uint32_t v = g_ps2xTestVblanks.load(std::memory_order_relaxed);
+                if (v & 1u)
+                    state.buttons = static_cast<uint16_t>(state.buttons & ~kMash[(v >> 1) & 3u]);
                 return;
             }
             const float opponent = bar(0x230EA4u);
             static bool s_finisher = false;
             // only once they're in danger: their health (P2 HUD block +0) is gone and only the recovery cap is left.
             // (Health recovers, so finishing early wastes the damage.) The bar fraction alone hovers at 5-6% there.
-            const bool finisher = opponent < 0.05f || (rdram && bar(0x230E88u) <= 0.5f && bar(0x230E90u) > 0.5f);
+            // (Once there, stay with it until they've recovered an eighth of their health.)
+            const bool finisher = opponent < 0.05f || (rdram && bar(0x230E90u) > 0.5f &&
+                                  bar(0x230E88u) <= (s_finisher ? bar(0x230E8Cu) * 0.125f : 0.5f));
             if (finisher != s_finisher)
             {
                 s_finisher = finisher;
@@ -173,7 +206,7 @@ if "testbot v19" not in s:
             {
                 s_oppSample = now + 0.3;
                 const float cur = bar(0x230E88u);
-                if (s_oppLast >= 0.0f && s_oppLast - cur >= 12.0f)
+                if (s_oppLast >= 0.0f && (s_oppLast - cur >= 12.0f || (s_oppLast > 1.0f && cur <= 0.5f)))
                     s_downAt = now;
                 s_oppLast = cur;
             }
@@ -204,7 +237,7 @@ if "testbot v19" not in s:
             // True while still walking (farther than `stopAt`).
             const float dx = bar(0x231234u) - bar(0x23055Cu), dz = bar(0x23123Cu) - bar(0x230564u);
             const float dist = std::sqrt(dx * dx + dz * dz);
-            const auto walkTo = [&](float stopAt)
+            const auto walkTo = [&](float stopAt, bool away = false, bool toMiddle = false, bool sprint = false)
             {
                 static const uint16_t kWalk[] = {kPadBtnRight, kPadBtnUp, kPadBtnLeft, kPadBtnDown};
                 static float s_vx[4] = {0, 0, 0, 0}, s_vz[4] = {0, 0, 0, 0};
@@ -212,19 +245,28 @@ if "testbot v19" not in s:
                 static uint32_t s_dir = 0;
                 static double s_stepAt = 0.0;
                 static float s_fromX = 0.0f, s_fromZ = 0.0f;
-                if (dist <= stopAt)
-                    return false;
+                static double s_blockedAt[4] = {-10.0, -10.0, -10.0, -10.0}; // walked into the ropes that way
                 const float px = bar(0x23055Cu), pz = bar(0x230564u);
+                // the ring's middle is 0, 0 and the ropes are about 30 away
+                const float tx = toMiddle ? -px : dx, tz = toMiddle ? -pz : dz;
+                const float far = std::sqrt(tx * tx + tz * tz);
+                if (away ? far >= stopAt : far <= stopAt)
+                    return false;
                 if (now >= s_stepAt)
                 {
                     if (s_stepAt > 0.0 && now - s_stepAt < 0.5)
                     {
                         const float mx = px - s_fromX, mz = pz - s_fromZ, m = std::sqrt(mx * mx + mz * mz);
-                        if (m > 0.5f && m < 5.0f) // (not a knock-back or a jump)
+                        if (m > 0.5f && m < (sprint ? 30.0f : 5.0f)) // (not a knock-back or a jump)
                         {
                             s_vx[s_dir] = mx / m;
                             s_vz[s_dir] = mz / m;
                             s_known[s_dir] = true;
+                        }
+                        else if (m <= 0.5f) // not getting anywhere (the ropes): try the others for a while
+                        {
+                            s_blockedAt[s_dir] = now;
+                            s_known[s_dir] = false;
                         }
                     }
                     // the direction that points most at the opponent; one not learnt yet is tried first
@@ -232,7 +274,11 @@ if "testbot v19" not in s:
                     float bestDot = -2.0f;
                     for (uint32_t d = 0; d < 4u; ++d)
                     {
-                        const float dot = s_known[d] ? (s_vx[d] * dx + s_vz[d] * dz) / dist : 2.0f;
+                        float dot = s_known[d] ? (s_vx[d] * tx + s_vz[d] * tz) / far : 2.0f;
+                        if (away && s_known[d])
+                            dot = -dot;
+                        if (now - s_blockedAt[d] < 1.0)
+                            dot -= 4.0f;
                         if (dot > bestDot) { bestDot = dot; best = d; }
                     }
                     s_dir = best;
@@ -240,49 +286,85 @@ if "testbot v19" not in s:
                     s_fromX = px;
                     s_fromZ = pz;
                 }
-                state.buttons = static_cast<uint16_t>(state.buttons & ~kWalk[s_dir]);
+                state.buttons = static_cast<uint16_t>(state.buttons & ~(kWalk[s_dir] | (sprint ? kPadBtnCircle : 0)));
                 return true;
             };
-            if (blazing && walkTo(7.0f))
-                return;
-            if (finisher)
+            // the opponent in Blazin' (P2 HUD block +0x21B): one grapple of theirs can knock out even with most health
+            // left, so keep away until it runs out (about 30 s), and tap the grapple reversal (L1) when they're close
+            const uint8_t theirBlaze = rdram ? rdram[0x2310A3u + foe] : 0;
+            if (!blazing && (theirBlaze == 2 || theirBlaze == 6))
             {
-                static const uint16_t kTowards[] = {kPadBtnRight, kPadBtnLeft, kPadBtnUp, kPadBtnDown};
+                static double s_fleeLog = 0.0;
+                if (now >= s_fleeLog)
+                    std::fprintf(stderr, "[testbot] opponent Blazin': keeping away (own %.0f%%)\\n", bar(0x2301CCu) * 100.0f);
+                s_fleeLog = now + 2.0;
+                walkTo(60.0f, true);
+                if (dist < 12.0f && std::fmod(now, 0.2) < 0.08)
+                    state.buttons = static_cast<uint16_t>(state.buttons & ~kPadBtnL1);
+                return;
+            }
+            // outside the ring (pins don't count there): sprint (Circle) at the ropes, which jumps back in
+            if (rdram && (std::fabs(bar(0x23055Cu)) > 34.0f || std::fabs(bar(0x230564u)) > 34.0f) && std::fmod(now, 12.0) < 8.0)
+            {
+                walkTo(5.0f, false, true, true);
+                return;
+            }
+            // player 1 holds somebody in a grapple (state flags at HUD block +0x20C: 0x40 and 0x400)
+            const bool holding = rdram && (rdram[0x2303BCu] & 0x40u) != 0u && (rdram[0x2303BDu] & 0x04u) != 0u;
+            if (blazing && !holding && walkTo(7.0f))
+                return;
+            // the opponent lying down (P2 HUD block +0x204, bit 7). In danger and standing, keep trading blows: only
+            // waiting for the pin lets them come back
+            const bool theyAreDown = rdram && (rdram[0x23108Cu + foe] & 0x80u) != 0u;
+            if (finisher && (blazing || theyAreDown))
+            {
                 uint16_t press = 0;
                 if (blazing)
                 {
-                    // 1 s: grab (X), then once the grapple has caught them the Blazin' move (a right stick flick)
-                    const double u = std::fmod(now, 1.0);
-                    if (u < 0.08) press = kPadBtnCross;
-                    else if (u >= 0.5 && u < 0.7) state.ry = 0x00;
+                    // grab (X), and only once the grapple holds the Blazin' move (a right stick flick): a flick
+                    // without one is a taunt, which uses up the time
+                    const double u = std::fmod(now, 0.6);
+                    if (holding && u < 0.2) state.ry = 0x00;
+                    else if (!holding && u < 0.08) press = kPadBtnCross;
                 }
-                else if (blazeState == 1 || momentum >= 99.0f)
+                else if (theyAreDown)
                 {
-                    // start Blazin' (a 0.2 s flick every 0.5 s; the game takes it once the full bar has set state 1),
-                    // then the walk and grapples above
-                    if (now >= s_blazeUntil + 0.3)
+                    // near the ropes a pin is broken at once (the ring's middle is 0, 0 and the ropes are about 30 away)
+                    const float ox = std::fabs(bar(0x231234u)), oz = std::fabs(bar(0x23123Cu));
+                    const bool ropes = ox > 22.0f || oz > 22.0f;
+                    if (blazeState == 1 || momentum >= 99.0f)
                     {
-                        s_blazeUntil = now + 0.2;
-                        state.ry = 0x00;
-                        std::fprintf(stderr, "[testbot] Blazin' (opponent in danger, momentum %.0f)\\n", momentum);
+                        // start Blazin' (a 0.2 s flick every 0.5 s; the game takes it once the full bar has set state
+                        // 1), then the walk and grapples above. Only while they're down: otherwise they climb out of
+                        // the ring and wait until it is over
+                        if (now >= s_blazeUntil + 0.3)
+                        {
+                            s_blazeUntil = now + 0.2;
+                            state.ry = 0x00;
+                            std::fprintf(stderr, "[testbot] Blazin' (opponent in danger, momentum %.0f)\\n", momentum);
+                        }
+                        return;
                     }
-                    return;
-                }
-                else
-                {
-                    // 3 s: knock down (grab, throw), let them land, then walk up to them and pin (L1, pressed again
-                    // and again) while they're down and shaking
-                    const double u = std::fmod(now, 3.0);
-                    const uint16_t dir = kTowards[static_cast<uint32_t>(now / 3.0) % 4u];
-                    if (u < 0.08) press = kPadBtnCross;
-                    else if (u >= 0.2 && u < 0.28) press = static_cast<uint16_t>(dir | kPadBtnTriangle);
-                    else if (u >= 1.0)
+                    // (the game's own tip: a pin that comes too early gives them momentum. Wait until the health they
+                    // can recover to is low)
+                    const float recoverTo = bar(0x230E90u) / std::max(bar(0x230E8Cu), 1.0f);
+                    if (recoverTo > 0.15f && (ropes || momentum >= 55.0f || recoverTo > 0.35f))
                     {
-                        if (walkTo(5.0f))
-                            return;
-                        if (std::fmod(u, 0.2) < 0.08)
-                            press = kPadBtnL1;
+                        if (std::fmod(now, 0.6) < 0.2)
+                            state.ry = 0x00; // taunt over them, for the rest of the bar
+                        return;
                     }
+                    if (dist > 22.0f && walkTo(5.0f))
+                        return;
+                    // step in, let go of the direction, then pin (L1 with a direction is a dodge)
+                    const double u = std::fmod(now, 0.6);
+                    if (u < 0.3)
+                    {
+                        walkTo(4.0f);
+                        return;
+                    }
+                    if (u >= 0.4 && u < 0.52)
+                        press = kPadBtnL1;
                 }
                 state.buttons = static_cast<uint16_t>(state.buttons & ~press);
                 return;
@@ -290,9 +372,9 @@ if "testbot v19" not in s:
             if (blazing)
             {
                 // Blazin' with the opponent not (yet) in danger: the Blazin' move still hurts
-                const double u = std::fmod(now, 0.7);
-                if (u < 0.08) state.buttons = static_cast<uint16_t>(state.buttons & ~kPadBtnCross);
-                else if (u >= 0.2 && u < 0.4) state.ry = 0x00;
+                const double u = std::fmod(now, 0.6);
+                if (holding && u < 0.2) state.ry = 0x00;
+                else if (!holding && u < 0.08) state.buttons = static_cast<uint16_t>(state.buttons & ~kPadBtnCross);
                 return;
             }
             // a 2.4 s cycle: 0.4 s walking one way, then presses every 0.1 s (held 0.05 s)
@@ -350,6 +432,11 @@ if "extern std::atomic<bool> g_ps2xInFight" not in s:
     anchor = "namespace ps2_stubs\n{"
     assert s.count(anchor) == 1
     s = s.replace(anchor, "extern std::atomic<bool> g_ps2xInFight; // gs_gpu_renderer.cpp: a fight is on screen\n" + anchor, 1)
+    pad.write_text(s)
+if "g_ps2xTestVblanks; //" not in s:
+    first = "extern std::atomic<bool> g_ps2xInFight; // gs_gpu_renderer.cpp: a fight is on screen\n"
+    assert s.count(first) == 1
+    s = s.replace(first, first + "extern std::atomic<uint32_t> g_ps2xTestVblanks; // gs_cpu_backend.cpp: vertical blanks so far (fasttest_patch.py)\n")
     pad.write_text(s)
 s = pad.read_text()
 if "#include <cstring>" not in s:  # std::memcpy in the test player

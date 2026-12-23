@@ -55,9 +55,10 @@ static inline int ps2xUnsetEnv(const char *name) { return _putenv_s(name, ""); }
 // GLFW (built into raylib): true only for a joystick with a controller mapping, so a microphone or an RGB
 // controller that reports itself as a joystick is not shown as "the controller".
 extern "C" int glfwJoystickIsGamepad(int jid);
+extern "C" const char *glfwGetJoystickName(int jid);
 
 #ifndef DJV_VERSION
-#define DJV_VERSION "v0.2.7-test" // shown in the launcher's status bar; update for each release
+#define DJV_VERSION "v0.2.8-test" // shown in the launcher's status bar; update for each release
 #endif
 
 namespace
@@ -849,7 +850,7 @@ namespace
     // ---- Stats (achievements.cfg, written by the game: see tools/menu/ingame_menu.inc)
     struct Stats
     {
-        int wins = 0, losses = 0, streak = 0, best = 0, pins = 0, kos = 0, blazin = 0;
+        int wins = 0, losses = 0, streak = 0, best = 0, pins = 0, kos = 0, subs = 0, blazin = 0;
         long long secs = 0;
         std::vector<std::pair<int, int>> winsWith; // (wins, fighter's first ID), most first
     };
@@ -891,6 +892,7 @@ namespace
             else if (key == "st_best") st.best = static_cast<int>(v);
             else if (key == "st_pins") st.pins = static_cast<int>(v);
             else if (key == "st_kos") st.kos = static_cast<int>(v);
+            else if (key == "st_subs") st.subs = static_cast<int>(v);
             else if (key == "st_blazin") st.blazin = static_cast<int>(v);
             else if (key == "st_time") st.secs = v;
             else if (key.compare(0, 3, "wb_") == 0) st.winsWith.push_back({static_cast<int>(v), std::atoi(key.c_str() + 3)});
@@ -1904,8 +1906,9 @@ int main(int argc, char **argv)
                 std::snprintf(buf, sizeof(buf), "%d", stats.best); line(4, "Best winning streak", buf);
                 std::snprintf(buf, sizeof(buf), "%d", stats.pins); line(5, "Wins by pin", buf);
                 std::snprintf(buf, sizeof(buf), "%d", stats.kos); line(6, "Wins by knockout", buf);
-                std::snprintf(buf, sizeof(buf), "%d", stats.blazin); line(7, "Blazin' moves landed", buf);
-                std::snprintf(buf, sizeof(buf), "%lldh %02lldm", stats.secs / 3600, (stats.secs / 60) % 60); line(8, "Time fought", buf);
+                std::snprintf(buf, sizeof(buf), "%d", stats.subs); line(7, "Wins by submission", buf);
+                std::snprintf(buf, sizeof(buf), "%d", stats.blazin); line(8, "Blazin' moves landed", buf);
+                std::snprintf(buf, sizeof(buf), "%lldh %02lldm", stats.secs / 3600, (stats.secs / 60) % 60); line(9, "Time fought", buf);
                 ui::say(fonts.bold, "WINS WITH EACH FIGHTER", rowX + 400.0f, 88.0f, 11.0f, ui::kAccent, 2.0f);
                 if (stats.winsWith.empty())
                     ui::say(fonts.body, "None yet.", rowX + 400.0f, 108.0f, 13.0f, ui::kMuted);
@@ -2651,7 +2654,7 @@ int main(int argc, char **argv)
             for (int p = 0; p < 4; ++p)
                 if (IsGamepadAvailable(p) && glfwJoystickIsGamepad(p) && ++pads == 1)
                 {
-                    const char *name = GetGamepadName(p);
+                    const char *name = glfwGetJoystickName(p);
                     pad = std::string("Controller: ") + (name && name[0] ? name : "connected");
                 }
             if (pads > 1)

@@ -58,7 +58,7 @@ Windows, terminal installs and older systems are covered under [Install](#instal
   fighter, with gold pop-ups (can be turned off) and an achievements page in the game and in the launcher
 - **Cheats:** unlock everything, infinite health for either fighter, full momentum, the game's hidden Story
   scene select, and training numbers on screen
-- **Stats** in the launcher: wins and losses, streaks, pins and knockouts, and wins with each fighter
+- **Stats** in the launcher: wins and losses, streaks, pins, knockouts and submissions, and wins with each fighter
 - F12 screenshots, an FPS counter, and a recording mode that keeps everything extra off the screen
 
 **Peace of mind**

@@ -13,6 +13,8 @@
 extern "C" __declspec(dllimport) int __stdcall MessageBoxA(void *, const char *, const char *, unsigned);
 #endif
 
+extern "C" void (*glfwSetJoystickCallback(void (*callback)(int, int)))(int, int); // GLFW, inside raylib
+
 namespace ps2x_window
 {
     inline char g_error[400] = ""; // GLFW's own words
@@ -74,6 +76,13 @@ namespace ps2x_window
     struct Check
     {
         Check() { SetTraceLogCallback(onLog); }
-        ~Check() { SetTraceLogCallback(nullptr); }
+        ~Check()
+        {
+            SetTraceLogCallback(nullptr);
+            // raylib 5.5 copies the name of every controller that is switched on into room for 4, but GLFW counts to 16
+            // (Steam's virtual controllers too), and it doesn't expect a missing name: both could crash the game. Only
+            // GetGamepadName needs those names, so it is not told; glfwGetJoystickName has them.
+            glfwSetJoystickCallback(nullptr);
+        }
     };
 }

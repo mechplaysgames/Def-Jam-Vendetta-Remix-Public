@@ -37,7 +37,8 @@ extern std::atomic<int> g_ps2xVolSfx;
 extern std::atomic<int> g_ps2xCheats; // Pad.cpp (cheats_patch.py), a bit mask: 1 unlock all, 2 health, 4 momentum, 8 story select,
                                       // 16 training numbers, 32 player 2 health
 extern std::atomic<float> g_ps2xTraining[8]; // Pad.cpp: player 1 health, maximum, cap, momentum, then player 2's
-extern std::atomic<int> g_ps2xFight[7];      // Pad.cpp: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state, P1 / P2 pinning (8), fighters in the match
+extern std::atomic<int> g_ps2xFight[10];     // Pad.cpp: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state, P1 / P2 pinning (8), fighters in the match, player 3 and 4 fighters (-1 none), player 2 is player 1's partner
+extern std::atomic<float> g_ps2xOthers[6];   // Pad.cpp: player 3 health, maximum and cap, then player 4's
 extern std::atomic<bool> g_ps2xInFight;      // gs_gpu_renderer.cpp: the fight HUD is on screen (told apart in 16:9)
 void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now);
 
@@ -589,10 +590,10 @@ namespace
         // Stats (fights without the health / momentum cheats, from player 1's side): losses, the current and best
         // winning streaks, wins by pin and by knockout, Blazin' moves landed, seconds fought, and wins per fighter
         // (by the fighter's first ID, see ps2xFighterName)
-        int losses = 0, streak = 0, bestStreak = 0, pinWins = 0, koWins = 0, blazinMoves = 0;
+        int losses = 0, streak = 0, bestStreak = 0, pinWins = 0, koWins = 0, subWins = 0, blazinMoves = 0;
         long long fightTime = 0;
         std::map<int, int> winsWith;
-        double p1PinAt = -100.0; // last time player 1 was pinning (state byte 8)
+        double outAt = -1.0; // when somebody's health was gone for good (the game writes how a moment later)
         // Story girlfriends, per story fighter (Briggs, Tank, Proof, Spider): the story fighter last seen in a Story
         // fight, each one's girlfriend (Deja to start with), whether they never changed, and how many girl fights
         // they defended her in; reset when their Story is beaten
@@ -602,6 +603,8 @@ namespace
         int defended[4] = {0, 0, 0, 0};
         // the fight being watched
         bool inFight = false;
+        std::array<int, 5> match = {}; // who is in it
+        bool hit = false;              // somebody has lost health
         double fightSecs = 0.0, lastT = -1.0, outOfFight = 0.0;
         bool cheated = false;
         // Blazin' (player 1): the state seen last frame, and player 2's health over the last 2 s (a sample every 0.25 s)
@@ -670,6 +673,7 @@ namespace
             else if (key == "st_best") a.bestStreak = static_cast<int>(value);
             else if (key == "st_pins") a.pinWins = static_cast<int>(value);
             else if (key == "st_kos") a.koWins = static_cast<int>(value);
+            else if (key == "st_subs") a.subWins = static_cast<int>(value);
             else if (key == "st_blazin") a.blazinMoves = static_cast<int>(value);
             else if (key == "st_time") a.fightTime = value;
             else if (key.compare(0, 3, "wb_") == 0) a.winsWith[std::atoi(key.c_str() + 3)] = static_cast<int>(value);
@@ -703,7 +707,7 @@ namespace
             return;
         out << "wins=" << a.wins << "\n";
         out << "st_losses=" << a.losses << "\nst_streak=" << a.streak << "\nst_best=" << a.bestStreak << "\nst_pins=" << a.pinWins
-            << "\nst_kos=" << a.koWins << "\nst_blazin=" << a.blazinMoves << "\nst_time=" << a.fightTime << "\n";
+            << "\nst_kos=" << a.koWins << "\nst_subs=" << a.subWins << "\nst_blazin=" << a.blazinMoves << "\nst_time=" << a.fightTime << "\n";
         for (const auto &w : a.winsWith)
             out << "wb_" << w.first << "=" << w.second << "\n";
         out << "hero=" << a.hero << "\n";
@@ -805,9 +809,6 @@ namespace
     // Girl fights (both sides one of the girls, IDs 54 Deja, 55 T'ai, 56 Opal, 57 Penny, 58 Carla) let you play as
     // your girlfriend or the new girl: winning as the new girl makes her your girlfriend. Beating D-Mob (35, 36) in
     // Story is the end of the story.
-    // NOTE: the Story tag match (Method Man and Redman) and the 3-on-1 (House, Pockets, Snowman) have more than one
-    // opponent; only player 2's slot is watched so far (the slots for players 3 and 4 still have to be found), so
-    // those fights are judged by player 2 alone.
     void ps2xAchStory(Ps2xAchState &a, int p1, int p2, bool won)
     {
         const auto girl = [](int id) { return id >= 54 && id <= 58; };
@@ -874,11 +875,26 @@ namespace
         const int cheats = g_ps2xCheats.load(std::memory_order_relaxed);
         const bool fightCheats = (cheats & (2 | 4 | 32)) != 0;
 
+        // The fighters of all four slots and the match type. The numbers also look like a fight in the menus, so when
+        // these change it is the next fight, which starts over below
+        const std::array<int, 5> match = {g_ps2xFight[0].load(std::memory_order_relaxed), g_ps2xFight[1].load(std::memory_order_relaxed),
+                                          g_ps2xFight[2].load(std::memory_order_relaxed), g_ps2xFight[7].load(std::memory_order_relaxed),
+                                          g_ps2xFight[8].load(std::memory_order_relaxed)};
+        if (a.inFight && match != a.match)
+            a.inFight = false;
         if (!a.inFight)
         {
-            if (valid && hud && v[0] > 0.5f && v[2] > 0.5f && v[4] > 0.5f && v[6] > 0.5f)
+            bool others = true; // players 3 and 4 too, when there are any (their slots keep the last team fight's numbers)
+            for (int i = 0; i < 2; ++i)
+                others = others && (g_ps2xFight[7 + i].load(std::memory_order_relaxed) < 0 ||
+                                    (g_ps2xOthers[i * 3].load(std::memory_order_relaxed) > 0.5f &&
+                                     g_ps2xOthers[i * 3 + 1].load(std::memory_order_relaxed) >= 50.0f));
+            if (valid && hud && others && v[0] > 0.5f && v[2] > 0.5f && v[4] > 0.5f && v[6] > 0.5f)
             {
                 a.inFight = true;
+                a.match = match;
+                a.hit = false;
+                a.outAt = -1.0;
                 a.fightSecs = 0.0;
                 a.outOfFight = 0.0;
                 a.cheated = fightCheats;
@@ -901,22 +917,36 @@ namespace
             return;
         }
         a.outOfFight = 0.0;
-        if (!paused)
+        a.hit = a.hit || v[0] < v[1] - 0.5f || v[4] < v[5] - 0.5f; // the time runs from the first hit, not in the menus
+        if (!paused && a.hit)
             a.fightSecs += dt;
         a.cheated = a.cheated || fightCheats;
         ps2xAchBlazin(a, v, t, a.cheated);
-        if (g_ps2xFight[4].load(std::memory_order_relaxed) == 8)
-            a.p1PinAt = t;
-
-        const bool p2Out = v[4] <= 0.5f && v[6] <= 0.5f;
-        const bool p1Out = v[0] <= 0.5f && v[2] <= 0.5f;
+        // Each fighter's slot: 0 is player 1, and player 2 is a partner in the Story team fights
+        const int fighters = g_ps2xFight[6].load(std::memory_order_relaxed);
+        const bool partner = fighters > 2 && g_ps2xFight[9].load(std::memory_order_relaxed) == 1;
+        bool out[4] = {v[0] <= 0.5f && v[2] <= 0.5f, v[4] <= 0.5f && v[6] <= 0.5f, false, false};
+        for (int i = 0; i < 2; ++i)
+            out[2 + i] = g_ps2xFight[7 + i].load(std::memory_order_relaxed) >= 0 &&
+                         g_ps2xOthers[i * 3].load(std::memory_order_relaxed) <= 0.5f &&
+                         g_ps2xOthers[i * 3 + 1].load(std::memory_order_relaxed) >= 50.0f && // (0: not set up yet)
+                         g_ps2xOthers[i * 3 + 2].load(std::memory_order_relaxed) <= 0.5f;
+        const bool p1Out = out[0] || (partner && out[1]);
+        const bool p2Out = (!partner && out[1]) || out[2] || out[3];
         if (!p2Out && !p1Out)
+        {
+            a.outAt = -1.0;
+            return;
+        }
+        const int how = g_ps2xFight[4].load(std::memory_order_relaxed);
+        if (a.outAt < 0.0)
+            a.outAt = t;
+        if (how == 0 && t - a.outAt < 2.0)
             return;
         a.inFight = false;
         const int p1 = g_ps2xFight[0].load(std::memory_order_relaxed), p2 = g_ps2xFight[1].load(std::memory_order_relaxed);
         const bool story = g_ps2xFight[2].load(std::memory_order_relaxed) == 2;
         // with 3 or 4 fighters player 2 may be a team mate, or down while the fight goes on: only one-on-one counts
-        const int fighters = g_ps2xFight[6].load(std::memory_order_relaxed);
         if (!story && fighters > 2)
         {
             std::fprintf(stderr, "[achievements] a match with %d fighters: not counted\n", fighters);
@@ -940,19 +970,22 @@ namespace
         }
         ++a.wins;
         a.bestStreak = std::max(a.bestStreak, ++a.streak);
-        const bool byPin = t - a.p1PinAt < 3.0; // pinning right up to the win: a pinfall; otherwise a knockout
-        ++(byPin ? a.pinWins : a.koWins);
+        ++((how & 0x10) ? a.pinWins : (how & 0x08) ? a.subWins : a.koWins);
         {
             int first = p1;
             ps2xFighterName(p1, &first);
             ++a.winsWith[first];
         }
-        std::fprintf(stderr, "[achievements] won by %s (streak %d)\n", byPin ? "pin" : "knockout", a.streak);
+        std::fprintf(stderr, "[achievements] won by %s (streak %d)\n", (how & 0x10) ? "pin" : (how & 0x08) ? "submission" : "knockout", a.streak);
         if (danger)
             ps2xAchUnlock("danger_win");
         if (story)
-            if (const char *id = ps2xAchFor("story_", p2))
-                ps2xAchUnlock(id);
+            for (int i = partner ? 2 : 1; i < fighters; ++i) // everyone on the other side
+            {
+                const int foe = i == 1 ? p2 : g_ps2xFight[5 + i].load(std::memory_order_relaxed);
+                if (const char *id = ps2xAchFor("story_", foe))
+                    ps2xAchUnlock(id);
+            }
         ps2xAchSave();
     }
 
@@ -996,8 +1029,8 @@ namespace
         const char *title = "ACHIEVEMENTS";
         ps2xMenuText(title, (sw - ps2xMenuTextWidth(title, 64.0f * u)) * 0.5f, top, 64.0f * u, Color{240, 200, 60, 255});
         char sub[160];
-        std::snprintf(sub, sizeof(sub), "%d of %d unlocked     won %d, lost %d     best streak %d     pins %d, knockouts %d",
-                      static_cast<int>(a.unlocked.size()), kPs2xAchievementCount, a.wins, a.losses, a.bestStreak, a.pinWins, a.koWins);
+        std::snprintf(sub, sizeof(sub), "%d of %d unlocked     won %d, lost %d     best streak %d     pins %d, knockouts %d, submissions %d",
+                      static_cast<int>(a.unlocked.size()), kPs2xAchievementCount, a.wins, a.losses, a.bestStreak, a.pinWins, a.koWins, a.subWins);
         ps2xMenuText(sub, (sw - ps2xMenuTextWidth(sub, 24.0f * u)) * 0.5f, top + 74.0f * u, 24.0f * u, Color{215, 215, 220, 255});
         const float y0 = top + 116.0f * u;
         for (int i = 0; i < kPs2xAchievementCount; ++i)

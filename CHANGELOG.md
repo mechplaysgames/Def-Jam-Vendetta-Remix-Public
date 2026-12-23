@@ -3,6 +3,18 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
+## v0.2.8-test, 2026-12-22
+
+- Fixed: switching on a controller during play could crash the game or the launcher, mostly with several controllers or
+  with Steam's virtual ones beside them
+- Fixed: on computers whose graphics card can't use the main renderer, some Story cutscenes had a strip of colored
+  garbage along the bottom, and all of them were squeezed a little
+- Fixed: Story team fights were scored against your partner, so winning one didn't count in your stats or unlock
+  achievements such as Method Broken and Red Alert
+- Fixed: wins by pin were saved as knockouts, and wins by submission as pins. The stats now use the game's own
+  result and count submissions too. Wins saved before this version stay as they were
+- Fixed: the fight time in your stats also counted time spent in the menus between fights
+
 ## v0.2.7-test, 2026-12-22
 
 - New: two to four players, each with their own controller and vibration. Until now the game was only ever told about one
