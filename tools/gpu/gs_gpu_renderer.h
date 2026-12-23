@@ -41,6 +41,12 @@ private:
 
 // ---- main thread ------------------------------------------------------------------------------------
 
+// First thing in main(), before any window. On Linux with an AMD card whose OpenGL driver has no fragment shader
+// interlock (Mesa's radeonsi), makes Mesa use zink (OpenGL on the card's Vulkan driver, which has it) for this run,
+// after a test in a separate process has shown that it draws correctly. PS2X_ZINK=0 turns this off, PS2X_ZINK=1 tries
+// it on any card. Returns the exit code when this process is that test, otherwise -1.
+int ps2xGpuPickDriver(int argc, char **argv);
+
 // After InitWindow: creates the hidden GL 4.5 context the GS thread renders with (shares objects with the
 // window's context). raylibWindow is raylib's GetWindowHandle().
 void ps2xGpuInitMainThread(void *raylibWindow);

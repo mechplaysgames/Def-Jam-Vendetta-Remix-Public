@@ -39,13 +39,12 @@ extern std::atomic<int> g_ps2xCheats; // Pad.cpp (cheats_patch.py), a bit mask: 
 extern std::atomic<float> g_ps2xTraining[8]; // Pad.cpp: player 1 health, maximum, cap, momentum, then player 2's
 extern std::atomic<int> g_ps2xFight[10];     // Pad.cpp: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state, P1 / P2 pinning (8), fighters in the match, player 3 and 4 fighters (-1 none), player 2 is player 1's partner
 extern std::atomic<float> g_ps2xOthers[6];   // Pad.cpp: player 3 health, maximum and cap, then player 4's
+void ps2xSlowTick(double t, bool inFight, bool fighting, bool hud, double fightSeconds, const int fight[3], int width, int height); // ps2_slowdown.cpp
 extern std::atomic<bool> g_ps2xInFight;      // gs_gpu_renderer.cpp: the fight HUD is on screen (told apart in 16:9)
 void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now);
 
 namespace
 {
-    const char *kPs2xMenuAspectNames[] = {"4:3", "16:9 widescreen", "Native pixels"};
-    const char *kPs2xMenuAspectEnv[] = {"4:3", "16:9", "native"};
     const char *kPs2xMenuSharpNames[] = {"Off", "Light", "Medium", "Strong", "Max"};
     const char *kPs2xMenuSharpEnv[] = {"0", "1 16", "1 24", "2 24", "2 0"};
     const char *kPs2xMenuPromptNames[] = {"PlayStation", "Xbox", "Switch"};
@@ -329,10 +328,7 @@ namespace
         m.gpu = r != nullptr && std::string(r) == "gpu";
         if (const char *v = std::getenv("PS2X_GPU_SCALE"))
             m.now.scale = std::max(1, std::min(12, std::atoi(v)));
-        const char *a = std::getenv("PS2X_ASPECT");
-        m.now.aspect = 0;
-        if (a != nullptr && std::string(a) == "16:9") m.now.aspect = 1;
-        if (a != nullptr && std::string(a) == "native") m.now.aspect = 2;
+        m.now.aspect = ps2x_aspect::fromEnv(std::getenv("PS2X_ASPECT"));
         m.sharp = 3;
         if (const char *v = std::getenv("PS2X_GPU_TEXSHARP"))
             for (int i = 0; i < 5; ++i)
@@ -428,8 +424,9 @@ namespace
     {
         const Ps2xMenuState &m = g_ps2xMenu;
         setenv("PS2X_GPU_SCALE", std::to_string(m.now.scale).c_str(), 1);
-        setenv("PS2X_ASPECT", kPs2xMenuAspectEnv[m.now.aspect], 1);
-        if (m.now.aspect == 1) setenv("PS2X_WIDESCREEN", "1", 1); else unsetenv("PS2X_WIDESCREEN");
+        const int screen = GetCurrentMonitor();
+        setenv("PS2X_ASPECT", ps2x_aspect::env(m.now.aspect, GetMonitorWidth(screen), GetMonitorHeight(screen)).c_str(), 1);
+        if (ps2x_aspect::wide(m.now.aspect)) setenv("PS2X_WIDESCREEN", "1", 1); else unsetenv("PS2X_WIDESCREEN");
         setenv("PS2X_GPU_TEXSHARP", kPs2xMenuSharpEnv[m.sharp], 1);
         if (m.now.texhd) unsetenv("PS2X_TEX_HD"); else setenv("PS2X_TEX_HD", "0", 1);
         if (m.now.moviehd) unsetenv("PS2X_MOVIE_HD"); else setenv("PS2X_MOVIE_HD", "0", 1);
@@ -821,6 +818,16 @@ namespace
         if (a.hero < 0)
             return;
         const int h = a.hero;
+        if (p1 >= 0 && p1 <= 11 && (p2 == 18 || p2 == 19))
+        {
+            // everyone's Story opens with Peewee (the team tournament, where he returns, is Manny's): a new run, so forget what
+            // happened to the girlfriend in a run that was dropped
+            a.gf[h] = 54;
+            a.loyal[h] = true;
+            a.defended[h] = 0;
+            ps2xAchSave();
+            return;
+        }
         if (girl(p1) && girl(p2))
         {
             const bool asGirlfriend = p1 == a.gf[h];
@@ -1086,6 +1093,15 @@ void ps2xMenuUpdate()
     }
     ps2xAchUpdate(t, m.open || m.focusPaused);
     {
+        // slowdown notes (tools/perf/ps2x_slowdown.cpp): from the first hit until somebody has won
+        const Ps2xAchState &a = g_ps2xAch;
+        const int fight[3] = {g_ps2xFight[2].load(std::memory_order_relaxed), g_ps2xFight[6].load(std::memory_order_relaxed),
+                              g_ps2xFight[3].load(std::memory_order_relaxed)};
+        const bool on = a.inFight && g_ps2xFight[4].load(std::memory_order_relaxed) == 0;
+        ps2xSlowTick(t, on, on && a.hit && a.outAt < 0.0 && !m.open && !m.focusPaused, a.outOfFight == 0.0, a.fightSecs, fight,
+                     GetRenderWidth(), GetRenderHeight());
+    }
+    {
         // PS2X_HIDE_CURSOR (on unless "0"): no mouse pointer over the game in full screen; moving the mouse shows
         // it again for 2 s
         static const bool s_hide = !ps2xMenuEnvOff("PS2X_HIDE_CURSOR");
@@ -1306,7 +1322,7 @@ void ps2xMenuUpdate()
                     m.now.scale = kPs2xMenuScales[(at + change + 9) % 9];
                 }
                 break;
-            case MiAspect: m.now.aspect = (m.now.aspect + change + 3) % 3; break;
+            case MiAspect: m.now.aspect = ps2x_aspect::step(m.now.aspect, change); break;
             case MiHdTex: if (m.gpu) m.now.texhd ^= 1; break;
             case MiHdMovies: m.now.moviehd ^= 1; break;
             case MiSmooth: m.now.movie60 ^= 1; break;
@@ -1641,7 +1657,7 @@ void ps2xMenuDraw()
             star = m.now.scale != m.started.scale;
             std::snprintf(value, sizeof(value), "%s", m.gpu ? ps2xMenuScaleName(m.now.scale) : "PS2 original  (software)");
             break;
-        case MiAspect: label = "ASPECT"; star = m.now.aspect != m.started.aspect; std::snprintf(value, sizeof(value), "%s", kPs2xMenuAspectNames[m.now.aspect]); break;
+        case MiAspect: label = "ASPECT"; star = m.now.aspect != m.started.aspect; std::snprintf(value, sizeof(value), "%s", ps2x_aspect::kShapes[m.now.aspect].name); break;
         case MiHdTex: label = "HI-RES IMAGES"; star = m.now.texhd != m.started.texhd; std::snprintf(value, sizeof(value), "%s", !m.gpu ? "GPU only" : (m.now.texhd ? "On" : "Off")); break;
         case MiHdMovies: label = "HI-RES MOVIES"; star = m.now.moviehd != m.started.moviehd; std::snprintf(value, sizeof(value), "%s", m.now.moviehd ? "On" : "Off (original)"); break;
         case MiSmooth: label = "60 FPS MOVIES"; star = m.now.movie60 != m.started.movie60; std::snprintf(value, sizeof(value), "%s", m.now.movie60 ? "On" : "Off (30 fps)"); break;

@@ -97,6 +97,7 @@ Please include:
 - what happened, and where in the game
 - run.log from this folder (it is replaced every time the game starts, so
   copy it right after the problem)
+- slowdowns.log, if a fight ran slowly
 
 Please do not attach or share any game files.
 

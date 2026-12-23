@@ -4,6 +4,7 @@
 #include "raylib.h"
 #include "../input/ps2x_controls.h"
 #include "ps2x_window_check.h"
+#include "ps2x_aspect.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -58,7 +59,7 @@ extern "C" int glfwJoystickIsGamepad(int jid);
 extern "C" const char *glfwGetJoystickName(int jid);
 
 #ifndef DJV_VERSION
-#define DJV_VERSION "v0.2.8-test" // shown in the launcher's status bar; update for each release
+#define DJV_VERSION "v0.2.9-test" // shown in the launcher's status bar; update for each release
 #endif
 
 namespace
@@ -67,7 +68,7 @@ namespace
     {
         int scale = 10;     // PS2X_GPU_SCALE (10x: above a 4K screen, shrunk to fit, which smooths edges)
         int fullscreen = 0; // PS2X_FULLSCREEN
-        int aspect = 1;     // 0 = 4:3, 1 = 16:9 widescreen, 2 = native
+        int aspect = 1;     // a place in ps2x_aspect::kShapes: 1 = 16:9 widescreen
         int renderer = 0;   // 0 = gpu, 1 = software
         int perf = 0;       // PS2X_PERF_LOG
         int sharp = 3;      // texture sharpening: 0 off, 1 light, 2 medium, 3 strong, 4 max (PS2X_GPU_TEXSHARP)
@@ -112,8 +113,6 @@ namespace
         return n;
     }
 
-    const char *kAspectNames[] = {"4:3", "16:9 widescreen", "Native pixels"};
-    const char *kAspectEnv[] = {"4:3", "16:9", "native"};
     const char *kSharpNames[] = {"Off", "Light", "Medium", "Strong", "Max"};
     const char *kSharpEnv[] = {"0", "1 16", "1 24", "2 24", "2 0"};
     const char *kPromptNames[] = {"PlayStation", "Xbox", "Switch"};
@@ -753,7 +752,7 @@ namespace
         if (s.scale > 6 && s.scale % 2 != 0) // above 6x only 8, 10 and 12 are offered
             s.scale += 1;
         s.fullscreen = s.fullscreen ? 1 : 0;
-        s.aspect = s.aspect < 0 || s.aspect > 2 ? 0 : s.aspect;
+        s.aspect = s.aspect < 0 || s.aspect >= ps2x_aspect::kCount ? 0 : s.aspect;
         s.renderer = s.renderer ? 1 : 0;
         s.perf = s.perf ? 1 : 0;
         s.sharp = s.sharp < 0 || s.sharp > 4 ? 3 : s.sharp;
@@ -1233,7 +1232,7 @@ namespace
         const std::string name = std::string("problem_report_") + stamp + ".zip";
         std::vector<std::pair<std::string, std::string>> files;
         files.emplace_back("system.txt", systemDescription());
-        for (const char *path : {"run.log", "crash.log", "install.log", "launcher.cfg", "controls.cfg"})
+        for (const char *path : {"run.log", "crash.log", "slowdowns.log", "install.log", "launcher.cfg", "controls.cfg"})
         {
             std::string data = readTail(path, 4u << 20);
             if (!data.empty())
@@ -1450,6 +1449,8 @@ namespace
         }
     }
 
+    int g_screenW = 0, g_screenH = 0; // the screen the launcher was on when Play was pressed
+
     [[noreturn]] void launch(const Settings &s)
     {
         setenv("PS2X_FIELD_DISPLAY", "1", 0);
@@ -1462,9 +1463,9 @@ namespace
         }
         else
             unsetenv("PS2X_RENDERER");
-        setenv("PS2X_ASPECT", kAspectEnv[s.aspect], 1);
+        setenv("PS2X_ASPECT", ps2x_aspect::env(s.aspect, g_screenW, g_screenH).c_str(), 1);
         setenv("PS2X_GPU_TEXSHARP", kSharpEnv[s.sharp], 1); // crisper edges on enlarged crowd / floor / clothing textures
-        if (s.aspect == 1)
+        if (ps2x_aspect::wide(s.aspect))
             setenv("PS2X_WIDESCREEN", "1", 1); // wider 3D view rather than a stretched 4:3 picture
         else
             unsetenv("PS2X_WIDESCREEN");
@@ -2194,7 +2195,7 @@ int main(int argc, char **argv)
                 break;
             }
             case Display: s.fullscreen ^= 1; break;
-            case Aspect: s.aspect = (s.aspect + change + 3) % 3; break;
+            case Aspect: s.aspect = ps2x_aspect::step(s.aspect, change); break;
             case Sharpen: s.sharp = (s.sharp + change + 5) % 5; break;
             case Renderer: s.renderer ^= 1; break;
             case Perf: s.perf ^= 1; break;
@@ -2345,7 +2346,7 @@ int main(int argc, char **argv)
                 else std::snprintf(value, sizeof(value), "PS2 original (software)");
                 break;
             case Display: label = "Display"; std::snprintf(value, sizeof(value), "%s", s.fullscreen ? "Full screen" : "Window"); break;
-            case Aspect: label = "Aspect"; std::snprintf(value, sizeof(value), "%s", kAspectNames[s.aspect]); break;
+            case Aspect: label = "Aspect"; std::snprintf(value, sizeof(value), "%s", ps2x_aspect::kShapes[s.aspect].name); break;
             case Sharpen: label = "Sharpening"; kind = Levels; number = s.sharp; std::snprintf(value, sizeof(value), "%s", kSharpNames[s.sharp]); break;
             case Renderer: label = "Renderer"; std::snprintf(value, sizeof(value), "%s", s.renderer ? "Software" : "GPU"); break;
             case MusicVol: label = "Music and movies"; kind = Meter; number = s.musicvol; break;
@@ -2560,7 +2561,7 @@ int main(int argc, char **argv)
                 case Play: line1 = "In the game: F1 or L3+R3 opens the settings, F11 switches full screen, F12 saves a screenshot."; break;
                 case Resolution: line1 = "How sharp the game is drawn. The top steps need a strong graphics card; on Grimeyville use \"4K + smoother edges\"."; break;
                 case Display: line1 = "Full screen or a window. F11 switches while you play."; break;
-                case Aspect: line1 = "16:9 widens the 3D view to fill a modern screen. 4:3 is the original picture."; break;
+                case Aspect: line1 = "Wider shapes show more of the arena. Pick the one that matches your screen. 4:3 is the original picture."; break;
                 case Sharpen: line1 = "Crisper crowd, floor and clothing textures when the game is drawn larger than the PS2 did."; break;
                 case Renderer: line1 = "GPU draws on your graphics card and allows the higher resolutions. Software is the fallback."; break;
                 case MusicVol: line1 = "Volume of the music and the movies. Also in the in-game settings (F1), where it changes at once."; break;
@@ -2692,6 +2693,8 @@ int main(int argc, char **argv)
         }
     }
 
+    g_screenW = GetMonitorWidth(GetCurrentMonitor());
+    g_screenH = GetMonitorHeight(GetCurrentMonitor());
     CloseWindow();
     if (start)
     {

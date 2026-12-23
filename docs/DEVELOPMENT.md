@@ -95,7 +95,14 @@ between two. Only voice sounds (menu and fight effects) pass through it; streame
 Off by default.
 
 `PS2X_WIDESCREEN=1` (`widescreen_patch.py`, applied to the generated code by `rebuild_game.sh`) widens the 3D view
-using the two constants of the PCSX2 community widescreen patch for SLUS-20639; the 2D HUD is corrected by PS2X_HUD_SCALE (see below).
+to the shape in `PS2X_ASPECT`, at the two places the PCSX2 community widescreen patch for SLUS-20639 changes (the
+projection's height over width, and the angle outside which crowd rows are left out); the 2D HUD is corrected by
+PS2X_HUD_SCALE (see below).
+
+The shapes (4:3, 16:9, 21:9, 32:9, native) are in `tools/launcher/ps2x_aspect.h`, which the launcher, the settings panel
+and the game share (`rebuild_game.sh` copies it into the runtime; `ultrawide_patch.py` makes the window use it).
+`PS2X_ASPECT` takes any `<width>:<height>` from 1:1 to 5:1. "21:9" screens are really 2.33 to 2.40 wide, so on a screen
+close to the chosen shape the launcher passes the screen's own size (`3440:1440`) and the picture fills it exactly.
 
 Button prompts (`PS2X_PROMPTS=xbox|switch`, launcher Extras / in-game panel "Button prompts"): the game draws
 its prompts from three images (all-buttons atlas `128x128_be5e...`, menu bar `256x256_0e92...`, "tap any button"
@@ -218,12 +225,15 @@ block. Two steps now apply to such copied-in pictures (nothing drawn over them):
 
 ### Widescreen HUD (`PS2X_HUD_SCALE`)
 
-With `PS2X_WIDESCREEN` the 3D view is 16:9 but 2D art (HUD, menus, text) is laid out for 4:3 and was stretched
-by a third. The GPU renderer narrows 2D primitives by `PS2X_HUD_SCALE` (default 0.75 in widescreen, 1 = off).
+With `PS2X_WIDESCREEN` the 3D view is 16:9 or wider but 2D art (HUD, menus, text) is laid out for 4:3 and was
+stretched. The GPU renderer narrows 2D primitives by `PS2X_HUD_SCALE` (default 4:3 over the shape shown, so 0.75 at 16:9
+and 0.56 at 21:9; 1 = off). The software renderer does not do this.
 "2D" means drawn without a depth test, not perspective-textured, and narrower than 95% of the screen, so
 backgrounds and fades stay full width. Menus are narrowed about the screen centre. In a frame with a 3D scene,
 2D pieces in the lower part of the screen are narrowed about the left edge, the centre or the right edge,
-whichever third their middle is in, so the health bars stay at the screen edges and the timer stays centred.
+whichever third their middle is in, so the health bars stay at the screen edges and the timer stays centred. With
+three or four fighters the health bars and meters at the top are pinned too. On screens wider than 2.4:1 the pinned
+pieces are at most as far apart as at 2.4:1. Nothing after the pause menu's dark panel is pinned.
 `claude_ctl/hud.txt` (`<scale> <mask>`) changes the scale and rule bits while the game runs.
 
 ### Sharper enlarged textures: crowd, floor art (`PS2X_GPU_TEXSHARP`, launcher "Sharpening")
@@ -287,6 +297,9 @@ Two more rules for 2D art in widescreen (bits 64 and 128 of the `PS2X_HUD_SCALE`
   screen over a 3D backdrop starts with text there and keeps its centred layout;
 - a wide box that starts at the left edge in the lower half of the screen (the "now playing" song box), its
   drop shadow and its contents move as one piece to the left screen edge.
+
+Movies and stills are finished 4:3 pictures. On screens wider than 16:9 they are shown as wide as at 16:9, between black
+bars.
 
 ### Re-made movies (`movies_hd/`, `PS2X_MOVIE_HD`)
 
@@ -391,6 +404,20 @@ open/rename/delete as `[MC]` lines. A card damaged by the old build: move `delet
 - `iopsync_patch.py`: IOP time is locked to EE time (RPC handlers no longer push it ahead).
 - `spu2sweep_patch.py`: SPU2 voice volume sweeps ramp instead of jumping.
 
+### Math like the PS2's (2026-12-23)
+
+- `eeround_patch.py`: the EE's FPU and VU0 always round toward zero and have no denormals, while the game thread ran with
+  the PC's rounding to nearest. The thread now sets both at its start (VU1 already did). `PS2X_EE_ROUND=nearest` brings
+  the old rounding back for comparisons. Found in The Punisher, a port made with the same tools, where the player got
+  stuck in corners. No visible effect in Def Jam Vendetta is known.
+- `double_math_patch.py`: the runtime's `sqrt`, `atan2`, `fabs`, `floor` and other double functions read `$f12` and
+  answered in `$f0`, but the PS2 passes a double in `$a0` / `$a1` and returns it in `$v0`, so callers went on with a
+  stale `$v0`. In Def Jam Vendetta this hit `0x1A17D0`, which turns the camera's direction into two angles
+  (`0x258080` pitch, `0x258084` yaw): both held the direction's -z. The stage code (`0x1A3A58` and 12 others from the
+  table at `0x2891C0`) turns the light beams and other flat pieces toward the camera by that yaw, so the beam over the
+  Face Club's ring stood 57 degrees off and looked half as wide. It also hit `0x130140`, which scales a vector to
+  length 1 and divided by the squared length (no caller found). `PS2X_FLOAT_LIBM=1` brings the old behavior back.
+
 Debug aids added the same day: scripted pad input (`claude_ctl/pad.txt`), screenshots (`PS2X_SHOTS`,
 `claude_ctl/shot.txt`), guest call profile (`claude_ctl/prof.txt`), RAM peek, EE timer read rates and
 `PS2X_T<n>_SCALE`. Further ad-hoc instrumentation from that session (function hooks and skips, RAM dumps,
@@ -441,6 +468,15 @@ memory only when something reads them (same-layout aliases are copied GPU-to-GPU
 runs the CPU rasterizer too (F3 switches the shown picture); `PS2X_GPU_TRACE=1` logs surfaces, displays
 and write-back reasons. Fights: ~30% of the GS thread at 4x.
 
+AMD on Linux (`ps2xGpuPickDriver`, `amdzink_patch.py`): Mesa's radeonsi has no fragment shader interlock (checked in
+26.3.3), but its Vulkan driver has it on GFX9 (Vega) and newer, and zink passes it on. With an AMD card in
+`/sys/class/drm`, the game starts itself as `--gpu-probe look` to ask the normal driver, and only if that has no
+interlock as `--gpu-probe draw` with `MESA_LOADER_DRIVER_OVERRIDE=zink`. That one builds the renderer's draw program and
+checks that 64 overlapping layers reach every pixel in order. If it passes, zink is used for this run; a crash, a wrong
+result or 15 seconds without an answer leave the normal driver, and `run.log` says why. `PS2X_ZINK=0` turns it off,
+`PS2X_ZINK=1` tries it on any card, also on Mesa's software Vulkan driver, which is how it was tested (with
+`LIBGL_ALWAYS_SOFTWARE=1`). Not run on a real AMD card yet.
+
 ### Performance work
 VU1 interpreter fast paths and ahead-of-time translation of the game's VU1 microcode (`tools/vu1aot`,
 verified against the interpreter), sampling profiler (`PS2X_PROFILE=1`), perf log (`PS2X_PERF_LOG=1`).
@@ -479,6 +515,20 @@ written to `disc/mc0/BASLUS-20639GAMEDATA/user0N` after its first finished match
 the next start. Fixed earlier: the crowd / DJ speed and the music and
 fight audio crackle (2026-11-30 timing and audio fixes; fight audio confirmed by ear 2026-12-02), and the fight HUD
 (`zte_patch.py`, TEST.ZTE=0 = no depth test).
+
+## Slowdown notes (slowdowns.log)
+
+`tools/perf/ps2x_slowdown.cpp` (copied into the runtime as `src/lib/ps2_slowdown.cpp`) looks at every second of a fight,
+from the first hit until somebody has won, and not while paused. A second with 54 or fewer new pictures, a picture that
+stays 100 ms, or the same for the window's own frames is written down with the stage (guest 0x2361D4), the match type
+and the settings. The cause is a comparison with that fight's good seconds: time the GS thread waited for the graphics
+card, time the EE waited for the GS thread, VU1 work, hi-res pictures read from the disk, vsyncs reached, window frames.
+A second is written two seconds later, and not at all if the fight ended by then: the game also stops while it leaves
+one. The file is written on its own thread; that thread also asks the driver how busy the card is (`libnvidia-ml.so.1` /
+`nvml.dll` loaded at run time, or `gpu_busy_percent` for AMD on Linux), only at a slow second and once per fight for
+comparison. At most 40 slow seconds per fight; the file is halved at the start when it is over 200 KB.
+`PS2X_SLOWDOWN_LOG=0` switches it off; `PS2X_SLOWDOWN_BELOW=<pictures>` changes the 54, for tests on slow computers. The
+software renderer has no notes.
 
 ## Windows build (experimental)
 

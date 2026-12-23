@@ -17,7 +17,7 @@ Double-click `DefJamLauncher` in the game folder (or run `./DefJamLauncher`). Pi
 |---|---|---|
 | RES | How much detail the picture is drawn with, named by the screen it fills: 2K, 4K, and two steps above 4K that smooth the edges further. | 4K + smoother edges |
 | DISPLAY | Fullscreen or a window. | Fullscreen |
-| ASPECT | 16:9 fills a widescreen TV with a wider view of the ring. 4:3 is the original shape. | 16:9 widescreen |
+| ASPECT | 16:9 fills a widescreen TV with a wider view of the ring, and 21:9 and 32:9 do the same on an ultrawide monitor. 4:3 is the original shape. | The shape of your screen |
 | SHARPEN | Crisper crowd, floor and clothing. | Strong |
 | RENDERER | GPU is the fast, sharp one. Software is the slow reference picture. | GPU |
 | EXTRAS | The add-on switches, described below. | |
@@ -80,8 +80,9 @@ A controller that can rumble does so when the game asks for it, each player's ow
 
 The first time the launcher starts on a Steam Deck it picks settings for the Deck's screen: full screen, 16:9,
 sharp, Xbox-style button prompts and a lower resolution step. **HANDHELD SETTINGS** on the Extras page puts them
-back if you have changed them. The game has not been tried on a real Deck, and its AMD graphics probably can't use the
-fast renderer, so expect it to be too slow for now (see [Graphics cards](README.md#graphics-cards)).
+back if you have changed them. The game has not been tried on a real Deck. Its AMD graphics
+should get the fast renderer through zink, but how fast that runs is not known yet (see
+[AMD cards on Linux](TESTING.md#amd-cards-on-linux)).
 
 ## Changing settings while playing
 
@@ -245,16 +246,18 @@ The game saves by itself to a memory card kept in the folder `disc/mc0/`, the sa
 
 | What you see | What to do |
 |---|---|
-| Slow motion or sound hiccups | Lower RES one step. If it still happens, note the stage and what was on screen. |
+| Slow motion or sound hiccups | Lower RES one step. The game notes each slowdown in a fight in `slowdowns.log`, with what held it up. |
 | A movie looks wrong | Turn off 60 fps movies first, then Hi-res movies, to find which version is at fault. |
 | Text or a texture looks wrong | Turn off Hi-res images to confirm, then delete that one file from `textures_hd/`. |
 | The game closes by itself | Keep the file `crash.log` that appears in the game folder. It says what happened. |
 | The launcher says "files missing" | The disc image in `iso/`, the folder `disc/`, or the game build is gone. |
 
-`run.log` in the game folder holds the messages from the last run.
+`run.log` in the game folder holds the messages from the last run. `slowdowns.log` keeps the slowdowns of every run: the
+stage, the time, how many of the 60 pictures a second were made, and what the game was waiting for. With an NVIDIA card
+(or AMD on Linux) it also says how busy the card was; on NVIDIA, how much of that was other programs, without their names.
 
-**Reporting a problem:** on the launcher's Extras page, **REPORT A PROBLEM** puts `run.log`, `crash.log`, your
-settings and a short description of your PC (system, processor, memory, graphics card) into
+**Reporting a problem:** on the launcher's Extras page, **REPORT A PROBLEM** puts `run.log`, `crash.log`,
+`slowdowns.log`, your settings and a short description of your PC (system, processor, memory, graphics card) into
 `problem_report_<date>.zip` in the game folder, and opens the page for a new report. Attach the zip there. It has
 no game files in it.
 
@@ -278,3 +281,4 @@ no game files in it.
 | `launcher.cfg` | Your settings | Yes; settings return to the defaults |
 | `claude_ctl/` | Screenshots and control files for automated testing | Yes |
 | `run.log`, `crash.log` | Messages from the last run, and crash reports | Yes |
+| `slowdowns.log` | Notes on fights that dropped frames | Yes |

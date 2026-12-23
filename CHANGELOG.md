@@ -3,6 +3,27 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
+## v0.2.9-test, 2026-12-23
+
+- New: on Linux, AMD cards that can't run the main renderer with their normal driver now switch to one that can (zink,
+  OpenGL on Vulkan), after a quick test at the start. Not tried on a real AMD card yet: see "AMD cards on Linux" in
+  [TESTING.md](TESTING.md). Nothing changes for NVIDIA cards
+- Changed: the readme for Windows no longer says that any AMD card works, and has recommended PC specs
+- New: 21:9 and 32:9 ultrawide, under ASPECT in the launcher and the settings panel. The view of the arena gets wider,
+  and menus, health bars and movies keep their shape. On 32:9 the health bars stay nearer the middle, where you can
+  read them during a fight
+- Fixed: in widescreen, pausing moved the health bars toward the middle, and with three or four fighters they stayed
+  there after the pause
+- Fixed: in widescreen, the health bars and submission meters of players 3 and 4 weren't at the edges of the screen
+- New: when a fight drops frames, the game writes a short note about it into `slowdowns.log`: the stage, the time, and
+  what it was waiting for (the graphics card, the processor, or the window). Nothing to switch on, nothing shows on
+  screen, and REPORT A PROBLEM includes the file
+- Fixed: light beams over the ring were turned away from the camera, so they looked thin and lopsided
+- Fixed: the game's math now rounds the way a PS2 does. The same difference left players stuck in corners in another
+  game ported with the same tools
+- Fixed: starting Story over with the same fighter (as a new user), without finishing the first run, kept that run's
+  girlfriend history. It could block Ride or Die in the new run, or give New Girl for a girl you already had
+
 ## v0.2.8-test, 2026-12-22
 
 - Fixed: switching on a controller during play could crash the game or the launcher, mostly with several controllers or

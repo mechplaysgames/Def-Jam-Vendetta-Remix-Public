@@ -10,7 +10,7 @@ Thank you for trying it. This page covers what you need, how to build it, what t
 - Your own dump of the USA disc, **SLUS-20639**, as a `.chd` or `.iso`.
   ISO SHA-1: `410e9e2dd1c31a8a952d94dd9b26c6d44e00f7eb` (2,216,034,304 bytes). Other regions will not work.
 - 64-bit Linux and an NVIDIA GTX 950 or newer. Developed on Bazzite with an NVIDIA card; other distributions are
-  little tested. AMD cards probably can't use the fast renderer and Intel is untested (see
+  little tested. AMD cards and Intel are untested (see
   [Graphics cards](README.md#graphics-cards)); reports from both are especially welcome.
 - About 10 GB of free disk space. Building from source also needs the tools listed in
   [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#setup).
@@ -48,23 +48,19 @@ You still need your own disc. The ready-made program contains no art, sound or v
 
 ## AMD cards on Linux
 
-AMD's normal Linux driver lacks a feature the fast renderer needs, but AMD's Vulkan driver has it, and zink (part of
-Mesa, the usual Linux graphics drivers) can run the game through that one. **Nobody has tried this on a real AMD card
-yet**, so please tell us how it goes, the Steam Deck included.
+AMD's normal Linux driver lacks a feature the fast renderer needs, but AMD's Vulkan driver has it. From v0.2.9 on, the
+game notices this at the start, checks that zink (part of Mesa, the usual Linux graphics drivers) draws correctly
+through the Vulkan driver, and then uses it. **Nobody has tried this on a real AMD card yet**, so please tell us how it
+goes, the Steam Deck included.
 
-You need a Radeon RX Vega, RX 5000 or newer, or a Ryzen with Vega or newer graphics (an RX 400 or 500 won't work), and
-Mesa 23.2 or newer. In the game folder, run:
+It should work with a Radeon RX Vega, RX 5000 or newer, or a Ryzen with Vega or newer graphics (an RX 400 or 500 lacks
+the feature), and Mesa 23.2 or newer. Set **RES** to 720p first, play a fight, and raise it if the fight holds 60.
 
-```bash
-MESA_LOADER_DRIVER_OVERRIDE=zink ./DefJamLauncher
-```
+Please send us your card, the frame rate in a fight, whether anything looked wrong, and the lines starting with `[gpu]`
+from `run.log`. They say whether zink was used, or why not.
 
-If you start the game from Steam, put `MESA_LOADER_DRIVER_OVERRIDE=zink %command%` in its launch options instead. Set
-**RES** to 720p first, and raise it if fights hold 60.
-
-Afterwards, look for a line starting with `[gpu] context` in `run.log`. With "zink" and "interlock arb=1" in it, the fast
-renderer was used. Please send us that line, your card, and the frame rate in a fight. To go back, start the launcher the
-normal way.
+If the picture is wrong, choose **Software** under RENDERER in the launcher, or start it with
+`PS2X_ZINK=0 ./DefJamLauncher` (in Steam's launch options: `PS2X_ZINK=0 %command%`) to keep the normal driver.
 
 ## Full speed: translate the graphics programs once
 
@@ -141,6 +137,7 @@ Open an issue on this repository and include:
 - what you did and what happened, with a screenshot if it is a picture problem;
 - `run.log` from the game folder (it is replaced on every start, so copy it right away);
 - `crash.log` if there is one;
+- `slowdowns.log` if a fight ran slowly (the game writes it by itself);
 - for build problems, `build_recomp.log`, `project/recomp.log` or `build_game.log`, whichever the script named.
 
 Please do not attach or link game files, disc images, or the built game program.

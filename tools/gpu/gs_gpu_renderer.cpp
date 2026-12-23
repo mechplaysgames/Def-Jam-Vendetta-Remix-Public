@@ -5,6 +5,7 @@
 #include "GLFW/glfw3.h"
 
 #include "runtime/gs/gs_gpu_renderer.h"
+#include "ps2x_aspect.h"
 #include "raylib.h" // LoadImage / ExportImage for texture dumps and replacements (no GL use from here)
 #include <filesystem>
 #include <unordered_set>
@@ -26,8 +27,19 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <csignal>
+#include <fstream>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 // ---- shared state between the main thread and the GS thread ------------------------------------------
+
+void ps2xSlowPicture(bool fresh);                  // ps2_slowdown.cpp: the slowdown notes
+extern std::atomic<uint64_t> g_ps2xCardWaitNanos;  // ps2_slowdown.cpp
+extern std::atomic<uint64_t> g_ps2xImageLoadNanos; // ps2_slowdown.cpp
 
 namespace
 {
@@ -666,7 +678,7 @@ layout(std140, binding = 1) uniform PresentState {
     uvec4 c2;
     uvec4 c2b;
     uvec4 pm;  // mmod, amod, slbg, alp
-    uvec4 misc; // bgcolor, scale, line double, picture filter (circuit bits | strength << 8)
+    uvec4 misc; // bgcolor, scale (x | y << 8 | left black bar << 16), line double, picture filter (circuit bits | strength << 8)
     uvec4 outp; // output width, height (0 = one texel per pixel), shown surface texels x, y
 };
 out vec4 outColor;
@@ -756,9 +768,9 @@ uvec3 shade(ivec2 n, int x, int row)
 }
 void main()
 {
-    // misc.y: scale x | scale y << 8. The output is (width * sx) x (height * sx).
-    ivec2 n = ivec2(int(misc.y & 0xFFu), int(misc.y >> 8));
-    ivec2 fc = ivec2(gl_FragCoord.xy);
+    // misc.y: scale x | scale y << 8 | left black bar << 16. The output is (width * sx) x (height * sx).
+    ivec2 n = ivec2(int(misc.y & 0xFFu), int((misc.y >> 8) & 0xFFu));
+    ivec2 fc = ivec2(gl_FragCoord.xy) - ivec2(int(misc.y >> 16), 0);
     int ym = n.y / n.x;
     if (outp.x != 0u)
     {
@@ -959,6 +971,16 @@ void main()
         return program;
     }
 
+    std::string interlockHeader()
+    {
+        return g_interlockArb ? "#extension GL_ARB_fragment_shader_interlock : require\n"
+                                "#define BEGIN_INTERLOCK beginInvocationInterlockARB()\n"
+                                "#define END_INTERLOCK endInvocationInterlockARB()\n"
+                              : "#extension GL_NV_fragment_shader_interlock : require\n"
+                                "#define BEGIN_INTERLOCK beginInvocationInterlockNV()\n"
+                                "#define END_INTERLOCK endInvocationInterlockNV()\n";
+    }
+
     void GLAD_API_PTR debugCallback(GLenum, GLenum type, GLuint, GLenum severity, GLsizei, const GLchar *message, const void *)
     {
         if (severity == GL_DEBUG_SEVERITY_NOTIFICATION)
@@ -1145,9 +1167,9 @@ static void ps2xDeblockPicture(uint32_t *px, int w, int h)
 
 
 // ---- widescreen HUD ----------------------------------------------------------------------------------
-// With PS2X_WIDESCREEN the 3D view is 16:9, but 2D art (HUD, menus, text) is laid out for 4:3 and the
-// display stretches it by a third. Such primitives are narrowed about the screen centre by PS2X_HUD_SCALE
-// (default 0.75 in widescreen, 1 = off). "2D" here: drawn without a depth test, not perspective-textured,
+// With PS2X_WIDESCREEN the 3D view is 16:9 or wider, but 2D art (HUD, menus, text) is laid out for 4:3 and the
+// display stretches it. Such primitives are narrowed about the screen centre by PS2X_HUD_SCALE
+// (default 4:3 over the shape shown, 1 = off). "2D" here: drawn without a depth test, not perspective-textured,
 // and not spanning the screen (backgrounds and fades stay full width).
 // claude_ctl/hud.txt "<scale> <mask>" changes it while running (mask bits: 1 sprites, 2 flat/UV triangles,
 // 4 every no-depth-test triangle, 8 also full-width primitives, 16 sprites with a depth test,
@@ -1169,10 +1191,11 @@ void ps2xGpuSetTexSharp(uint32_t mode, uint32_t cap)
 }
 static std::atomic<float> g_ps2xHudScale{-1.0f};
 // A fight is on screen (a 3D scene with the fight HUD, not a results screen): read by the test player
-// (testbot_patch.py), which only presses buttons while this is set. Results screens are only told apart in 16:9
+// (testbot_patch.py), which only presses buttons while this is set. Results screens are only told apart in widescreen
 // (the HUD measurements are made there); in 4:3 it is set whenever a 3D scene is shown.
 std::atomic<bool> g_ps2xInFight{false};
 static std::atomic<uint32_t> g_ps2xHudMask{227u};
+extern std::atomic<int> g_ps2xFight[10]; // Pad.cpp: [4] how the fight ended (0 until it's over), [6] fighters in the match
 
 static float ps2xHudScale()
 {
@@ -1180,12 +1203,11 @@ static float ps2xHudScale()
     if (s < 0.0f)
     {
         s = 1.0f;
-        const char *w = std::getenv("PS2X_WIDESCREEN");
-        if (w && w[0] != '\0' && w[0] != '0')
-            s = 0.75f;
+        if (const float view = ps2x_aspect::view(); view > 1.34f)
+            s = 4.0f / 3.0f / view;
         const char *v = std::getenv("PS2X_HUD_SCALE");
         if (v && v[0] != '\0')
-            s = std::clamp(static_cast<float>(std::atof(v)), 0.5f, 1.0f);
+            s = std::clamp(static_cast<float>(std::atof(v)), 0.25f, 1.0f);
         g_ps2xHudScale.store(s, std::memory_order_relaxed);
     }
     return s;
@@ -1209,7 +1231,7 @@ static void ps2xHudPoll()
         unsigned mask = 227u;
         const int got = std::fscanf(f, "%f %u", &s, &mask);
         std::fclose(f);
-        if (got >= 1 && s >= 0.5f && s <= 1.0f)
+        if (got >= 1 && s >= 0.25f && s <= 1.0f)
         {
             g_ps2xHudScale.store(s, std::memory_order_relaxed);
             if (got >= 2)
@@ -1386,6 +1408,7 @@ private:
     uint32_t m_upperLeft2dFrame = 0, m_upperRight2dFrame = 0; // the same, per side
     uint32_t m_resultsFrames = 0;    // frames in a row with both upper sides full of 2D art (a results screen)
     bool m_fightHud = false;        // the last frame had a 3D scene: HUD pieces are pinned to the screen edges
+    bool m_panelDrawn = false;      // this frame drew the pause menu's dark panel
     bool m_pinValid = false;        // this frame drew a box attached to the left screen edge (song box)
     float m_pinRect[4] = {0, 0, 0, 0}; // its outline (x0, y0, x1, y1): what is drawn inside moves with it
     bool m_authoritative = false;
@@ -1481,13 +1504,7 @@ bool GSGpuRendererImpl::init()
         glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
         glDebugMessageCallback(debugCallback, nullptr);
     }
-    const std::string interlock = g_interlockArb
-                                      ? "#extension GL_ARB_fragment_shader_interlock : require\n"
-                                        "#define BEGIN_INTERLOCK beginInvocationInterlockARB()\n"
-                                        "#define END_INTERLOCK endInvocationInterlockARB()\n"
-                                      : "#extension GL_NV_fragment_shader_interlock : require\n"
-                                        "#define BEGIN_INTERLOCK beginInvocationInterlockNV()\n"
-                                        "#define END_INTERLOCK endInvocationInterlockNV()\n";
+    const std::string interlock = interlockHeader();
     const std::string header = "#version 450\n";
     GLuint vs = compileShader(GL_VERTEX_SHADER, header + kDrawStateBlock + kDrawVertex);
     GLuint fs = compileShader(GL_FRAGMENT_SHADER, header + interlock + kDrawStateBlock + kDrawFragment);
@@ -1759,7 +1776,9 @@ void GSGpuRendererImpl::readbackRows(GSCpuBackend &cpu, Surface &s, uint32_t y0,
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(0, 0, static_cast<GLsizei>(s.width), static_cast<GLsizei>(rows), GL_RED_INTEGER, GL_UNSIGNED_INT, pixels.data());
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
-    const double readbackMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - readbackStart).count();
+    const auto readbackTime = std::chrono::steady_clock::now() - readbackStart;
+    const double readbackMs = std::chrono::duration<double, std::milli>(readbackTime).count();
+    g_ps2xCardWaitNanos.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(readbackTime).count()), std::memory_order_relaxed);
 
     std::lock_guard<std::mutex> lock(cpu.m_mutex);
     cpu.FlushPendingUnlocked(GSCpuBackend::FlushReason::Readback);
@@ -2075,6 +2094,7 @@ GLuint GSGpuRendererImpl::decodedTexture(GSCpuBackend &cpu, const GSDrawState &s
             if (cached == m_hdPixels.end())
             {
                 HdImage hd;
+                const auto loadStart = std::chrono::steady_clock::now();
                 Image img = LoadImage(found->second.c_str());
                 if (img.data)
                     ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
@@ -2115,6 +2135,9 @@ GLuint GSGpuRendererImpl::decodedTexture(GSCpuBackend &cpu, const GSDrawState &s
                 if (img.data)
                     UnloadImage(img);
                 cached = m_hdPixels.emplace(hash, std::move(hd)).first;
+                g_ps2xImageLoadNanos.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                   std::chrono::steady_clock::now() - loadStart).count()),
+                                               std::memory_order_relaxed);
             }
             if (!cached->second.px.empty())
             {
@@ -2405,6 +2428,7 @@ void GSGpuRendererImpl::submit(GSCpuBackend &cpu, const GSPrimitiveBatch &prim)
     float hudPrimW = 0.0f; // width of this 2D primitive in PS2 pixels
     float hudPrimCy = 1.0e9f; // its centre row on the 448-line picture
     float hudCx = static_cast<float>(color->width) * 0.5f;
+    float hudShift = 0.0f; // health bars on a 32:9 screen: how far in from its edge
     if (ztest >= 2u)
         ++m_depthPrimsFrame;
     if (const float k = ps2xHudScale(); k < 1.0f && color->width >= 512u)
@@ -2441,42 +2465,53 @@ void GSGpuRendererImpl::submit(GSCpuBackend &cpu, const GSPrimitiveBatch &prim)
                     ++m_upperSide2dFrame;
                     ++((lo + hi) * 0.5f < w * 0.33f ? m_upperLeft2dFrame : m_upperRight2dFrame);
                 }
-                if ((mask & 32u) != 0u && m_fightHud && (ylo + yhi) * 0.5f >= 280.0f * rowScale)
-                {
-                    const float mid = (lo + hi) * 0.5f;
-                    if (mid < w * 0.4f)
-                        hudCx = 0.0f;
-                    else if (mid > w * 0.6f)
-                        hudCx = w;
-                }
                 // A box that touches the left side of the picture and ends before the middle (the song box)
                 // is attached to the left screen edge as it is, and what is drawn inside its outline moves
                 // with it. Longer pieces (title bars) stay centred and are carried on to the edge instead.
-                if ((mask & 128u) != 0u && hudCx == w * 0.5f)
+                // (its drop shadow starts a few pixels in; the lower half of the screen only, so titles are left alone)
+                // The pause menu starts with a dark panel; everything after it belongs to the menu, not to the fight
+                if (!state.prim.tme && hi - lo >= w * 0.6f && yhi - ylo >= 200.0f * rowScale)
+                    m_panelDrawn = true;
+                const bool box = (mask & 128u) != 0u && lo <= 16.0f && hi - lo >= 160.0f && hi < w * 0.45f && (ylo + yhi) * 0.5f >= 200.0f * rowScale;
+                if (box)
                 {
-                    // (its drop shadow starts a few pixels in; the lower half of the screen only, so titles are left alone)
-                    if (lo <= 16.0f && hi - lo >= 160.0f && hi < w * 0.45f && (ylo + yhi) * 0.5f >= 200.0f * rowScale)
+                    if (!m_pinValid)
+                    {
+                        m_pinRect[0] = lo; m_pinRect[1] = ylo; m_pinRect[2] = hi; m_pinRect[3] = yhi;
+                        m_pinValid = true;
+                    }
+                    else
+                    {
+                        m_pinRect[0] = std::min(m_pinRect[0], lo); m_pinRect[1] = std::min(m_pinRect[1], ylo);
+                        m_pinRect[2] = std::max(m_pinRect[2], hi); m_pinRect[3] = std::max(m_pinRect[3], yhi);
+                    }
+                }
+                if (box || ((mask & 128u) != 0u && m_pinValid && lo >= m_pinRect[0] - 2.0f && hi <= m_pinRect[2] + 2.0f &&
+                            ylo >= m_pinRect[1] - 2.0f && yhi <= m_pinRect[3] + 2.0f))
+                    hudCx = 0.0f;
+                else if ((mask & 32u) != 0u && m_fightHud && !m_panelDrawn &&
+                         ((ylo + yhi) * 0.5f >= 280.0f * rowScale ||
+                          // the third and fourth fighter's health bars are at the top, their pin and submission meters just below
+                          (g_ps2xFight[6].load(std::memory_order_relaxed) > 2 && yhi <= 200.0f * rowScale)))
+                {
+                    const float mid = (lo + hi) * 0.5f;
+                    // The ends of a 32:9 screen are too far out to read while fighting: at most as far apart as at 21:9
+                    const float inset = w * 0.5f * std::max(0.0f, 1.0f - 2.4f / ps2x_aspect::view());
+                    if (mid < w * 0.4f)
                     {
                         hudCx = 0.0f;
-                        if (!m_pinValid)
-                        {
-                            m_pinRect[0] = lo; m_pinRect[1] = ylo; m_pinRect[2] = hi; m_pinRect[3] = yhi;
-                            m_pinValid = true;
-                        }
-                        else
-                        {
-                            m_pinRect[0] = std::min(m_pinRect[0], lo); m_pinRect[1] = std::min(m_pinRect[1], ylo);
-                            m_pinRect[2] = std::max(m_pinRect[2], hi); m_pinRect[3] = std::max(m_pinRect[3], yhi);
-                        }
+                        hudShift = inset;
                     }
-                    else if (m_pinValid && lo >= m_pinRect[0] - 2.0f && hi <= m_pinRect[2] + 2.0f && ylo >= m_pinRect[1] - 2.0f &&
-                             yhi <= m_pinRect[3] + 2.0f)
-                        hudCx = 0.0f;
+                    else if (mid > w * 0.6f)
+                    {
+                        hudCx = w;
+                        hudShift = -inset;
+                    }
                 }
             }
         }
     }
-    auto hudX = [&](float x) { return hudK == 1.0f ? x : hudCx + (x - hudCx) * hudK; };
+    auto hudX = [&](float x) { return hudK == 1.0f ? x : hudCx + hudShift + (x - hudCx) * hudK; };
     // only long pieces (bars, boxes) are carried to the edge; letters, emblems and icons near it are left alone
     // (only the title bars at the top of the picture: lower down, rows of portraits and panels end where they end)
     const bool hudEdge = hudK < 1.0f && !sprite && hudPrimW >= 160.0f && hudPrimCy < 130.0f && hudCx == static_cast<float>(color->width) * 0.5f &&
@@ -2701,6 +2736,13 @@ void GSGpuRendererImpl::flush()
 void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &request)
 {
     const uint64_t pmode = request.pmode;
+    {
+        // for the slowdown notes: a different buffer on screen is a new picture (see [flips] below)
+        static uint64_t s_shown = ~0ull;
+        const uint64_t fb = (request.dispfb1 & 0x1FFull) | ((request.dispfb2 & 0x1FFull) << 16);
+        ps2xSlowPicture(fb != s_shown);
+        s_shown = fb;
+    }
     static const bool s_traceDisplay = std::getenv("PS2X_GPU_TRACE") != nullptr;
     if (s_traceDisplay && m_seenDisplays.size() < 200u)
     {
@@ -2856,6 +2898,15 @@ void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &
     const bool exact = outW >= 64 && outH >= 64;
     const int texW = exact ? outW : static_cast<int>(width) * m_scale;
     const int texH = exact ? outH : static_cast<int>(height) * m_scale;
+    // Movies and stills are finished 4:3 pictures: on an ultrawide screen they are shown as wide as at 16:9, between
+    // black bars, instead of stretched all the way.
+    int picX = 0, picW = texW;
+    if (exact && (ps2xMovieActive() || (shown.surface && shown.surface->cpuImage)))
+        if (const float wide = static_cast<float>(outW) / static_cast<float>(outH) * 9.0f / 16.0f; wide > 1.01f)
+        {
+            picW = static_cast<int>(static_cast<float>(texW) / wide + 0.5f);
+            picX = (texW - picW) / 2;
+        }
 
     int slotIndex = 0;
     {
@@ -2910,9 +2961,9 @@ void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &
     pu.pm[2] = static_cast<uint32_t>((pmode >> 7) & 1ull);
     pu.pm[3] = static_cast<uint32_t>((pmode >> 8) & 0xFFull);
     pu.misc[0] = static_cast<uint32_t>(request.bgcolor & 0xFFFFFFull);
-    pu.misc[1] = static_cast<uint32_t>(m_scale | (m_scaleY << 8));
+    pu.misc[1] = static_cast<uint32_t>(m_scale | (m_scaleY << 8) | (picX << 16));
     pu.misc[2] = lineDouble ? 1u : 0u;
-    pu.outp[0] = exact ? static_cast<uint32_t>(outW) : 0u;
+    pu.outp[0] = exact ? static_cast<uint32_t>(picW) : 0u;
     pu.outp[1] = static_cast<uint32_t>(outH);
     pu.outp[2] = width * static_cast<uint32_t>(m_scale);
     pu.outp[3] = lineDouble ? (height * static_cast<uint32_t>(m_scaleY)) / 2u : height * static_cast<uint32_t>(m_scaleY);
@@ -2922,8 +2973,9 @@ void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &
     // starts with its upper sides full of text and never becomes pinned.
     // The results screen after a fight keeps a 3D fighter behind it, so the 3D scene never goes away: it is told
     // apart by 2D art on BOTH upper sides (its title and the fighter's name plate) for half a second. A fight
-    // shows a combo message on one side at a time, and only for a moment.
-    if (m_upperLeft2dFrame >= 4u && m_upperRight2dFrame >= 4u)
+    // shows a combo message on one side at a time, and only for a moment. The pause menu and four fighters' health
+    // bars fill both sides too, so the fight must also be over.
+    if (g_ps2xFight[4].load(std::memory_order_relaxed) != 0 && m_upperLeft2dFrame >= 4u && m_upperRight2dFrame >= 4u)
         ++m_resultsFrames;
     else
         m_resultsFrames = 0u;
@@ -2942,6 +2994,7 @@ void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &
     m_upperSide2dFrame = 0u;
     m_upperLeft2dFrame = m_upperRight2dFrame = 0u;
     m_pinValid = false;
+    m_panelDrawn = false;
     {
         // PS2X_GPU_VIDEOFILTER: 0 off, otherwise sharpening strength in 1/16 (default 8)
         static const uint32_t s_strength = []()
@@ -2957,6 +3010,14 @@ void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &
         pu.misc[3] = bits | (s_strength << 8);
     }
 
+    if (picX > 0)
+    {
+        glBindFramebuffer(GL_FRAMEBUFFER, m_presentFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, slot.texture, 0);
+        const GLfloat black[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        glDisable(GL_SCISSOR_TEST);
+        glClearBufferfv(GL_COLOR, 0, black);
+    }
     // A re-made movie frame (movies_hd) replaces the copied-in movie picture.
     bool hdShown = false;
     if (shown.surface && shown.surface->cpuImage && shown.surface->movieFrame >= 0 && ps2xMovieActive())
@@ -2995,14 +3056,14 @@ void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_presentFbo);
             glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, slot.texture, 0);
             glDisable(GL_SCISSOR_TEST);
-            glBlitFramebuffer(0, 0, hw, hh, 0, 0, texW, texH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+            glBlitFramebuffer(0, 0, hw, hh, picX, 0, picX + picW, texH, GL_COLOR_BUFFER_BIT, GL_LINEAR);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
             hdShown = true;
         }
     }
     glBindFramebuffer(GL_FRAMEBUFFER, m_presentFbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, slot.texture, 0);
-    glViewport(0, 0, texW, texH);
+    glViewport(picX, 0, picW, texH);
     glUseProgram(m_presentProgram);
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, m_presentUbo);
     glBufferSubData(GL_UNIFORM_BUFFER, 0, sizeof(PresentUniforms), &pu);
@@ -3032,7 +3093,9 @@ void GSGpuRendererImpl::present(GSCpuBackend &cpu, const GSPresentationRequest &
                 {
                     const auto t0 = std::chrono::steady_clock::now();
                     glClientWaitSync(oldest, GL_SYNC_FLUSH_COMMANDS_BIT, 250000000ull); // at most 250 ms
-                    m_queueWaitMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                    const auto waited = std::chrono::steady_clock::now() - t0;
+                    m_queueWaitMs += std::chrono::duration<double, std::milli>(waited).count();
+                    g_ps2xCardWaitNanos.fetch_add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(waited).count()), std::memory_order_relaxed);
                     ++m_queueWaits;
                 }
                 glDeleteSync(oldest);
@@ -3300,6 +3363,201 @@ void GSGpuRendererImpl::onCommand(GSCpuBackend &cpu, const GSCpuBackend::Command
 }
 
 // ---- public wrapper -------------------------------------------------------------------------------------
+
+// ---- which OpenGL driver: zink for AMD on Linux ---------------------------------------------------------
+
+#if defined(__linux__) && !defined(__ANDROID__)
+extern char **environ;
+
+namespace
+{
+    enum ProbeResult : int
+    {
+        kProbeWorks = 10,
+        kProbeNoInterlock = 11,
+        kProbeNoContext = 12,
+        kProbeWrongPicture = 13,
+        kProbeSoftware = 14,
+        kProbeNoAnswer = -1, // crashed, or took too long
+    };
+
+    // Runs in the test process. "look" only asks for the interlock; "draw" also builds the renderer's own draw program
+    // and checks that overlapping triangles reach every pixel one at a time and in order.
+    int probeDriver(bool draw)
+    {
+        if (!glfwInit())
+            return kProbeNoContext;
+        // the same pair of contexts as in the game: raylib's window and the renderer's, sharing objects
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        GLFWwindow *first = glfwCreateWindow(64, 64, "ps2x-probe", nullptr, nullptr);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
+        GLFWwindow *window = first ? glfwCreateWindow(64, 64, "ps2x-probe", nullptr, first) : nullptr;
+        if (!window)
+            return kProbeNoContext;
+        glfwMakeContextCurrent(window);
+        if (!gladLoadGL(reinterpret_cast<GLADloadfunc>(glfwGetProcAddress)))
+            return kProbeNoContext;
+        g_interlockArb = hasExtension("GL_ARB_fragment_shader_interlock");
+        g_interlockNv = hasExtension("GL_NV_fragment_shader_interlock");
+        if (!g_interlockArb && !g_interlockNv)
+            return kProbeNoInterlock;
+        if (!draw)
+            return kProbeWorks;
+        const char *name = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
+        const char *force = std::getenv("PS2X_ZINK");
+        if (name && std::strstr(name, "llvmpipe") && !(force && force[0] == '1'))
+            return kProbeSoftware; // no Vulkan driver for the card: zink fell back to the processor
+
+        const std::string header = "#version 450\n";
+        const GLuint vs = compileShader(GL_VERTEX_SHADER, header + kDrawStateBlock + kDrawVertex);
+        const GLuint fs = compileShader(GL_FRAGMENT_SHADER, header + interlockHeader() + kDrawStateBlock + kDrawFragment);
+        if (!vs || !fs || !linkProgram({vs, fs}))
+            return kProbeWrongPicture;
+
+        constexpr int kSize = 64;
+        constexpr uint32_t kLayers = 64;
+        const GLuint tvs = compileShader(GL_VERTEX_SHADER, header +
+            "flat out uint layer;\n"
+            "void main() {\n"
+            "    layer = uint(gl_VertexID / 3);\n"
+            "    vec2 p = vec2((gl_VertexID % 3) == 1 ? 3.0 : -1.0, (gl_VertexID % 3) == 2 ? 3.0 : -1.0);\n"
+            "    gl_Position = vec4(p, 0.0, 1.0);\n"
+            "}\n");
+        const GLuint tfs = compileShader(GL_FRAGMENT_SHADER, header + interlockHeader() +
+            "layout(pixel_interlock_ordered) in;\n"
+            "layout(r32ui, binding = 0) coherent uniform uimage2D img;\n"
+            "flat in uint layer;\n"
+            "void main() {\n"
+            "    ivec2 p = ivec2(gl_FragCoord.xy);\n"
+            "    BEGIN_INTERLOCK;\n"
+            "    imageStore(img, p, uvec4(imageLoad(img, p).r * 31u + layer + 1u));\n"
+            "    END_INTERLOCK;\n"
+            "}\n");
+        const GLuint program = tvs && tfs ? linkProgram({tvs, tfs}) : 0;
+        if (!program)
+            return kProbeWrongPicture;
+        GLuint image = 0, vao = 0, fbo = 0;
+        glGenTextures(1, &image);
+        glBindTexture(GL_TEXTURE_2D, image);
+        glTexStorage2D(GL_TEXTURE_2D, 1, GL_R32UI, kSize, kSize);
+        const GLuint zero = 0;
+        glClearTexImage(image, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, &zero);
+        glGenVertexArrays(1, &vao);
+        glBindVertexArray(vao);
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferParameteri(GL_FRAMEBUFFER, GL_FRAMEBUFFER_DEFAULT_WIDTH, kSize);
+        glFramebufferParameteri(GL_FRAMEBUFFER, GL_FRAMEBUFFER_DEFAULT_HEIGHT, kSize);
+        glViewport(0, 0, kSize, kSize);
+        glBindImageTexture(0, image, 0, GL_FALSE, 0, GL_READ_WRITE, GL_R32UI);
+        glUseProgram(program);
+        glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(kLayers * 3u));
+        glMemoryBarrier(GL_ALL_BARRIER_BITS);
+        std::vector<uint32_t> pixels(kSize * kSize, 0u);
+        glGetTexImage(GL_TEXTURE_2D, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, pixels.data());
+        uint32_t expected = 0;
+        for (uint32_t i = 0; i < kLayers; ++i)
+            expected = expected * 31u + i + 1u;
+        if (glGetError() != GL_NO_ERROR ||
+            !std::all_of(pixels.begin(), pixels.end(), [expected](uint32_t v) { return v == expected; }))
+            return kProbeWrongPicture;
+        return kProbeWorks;
+    }
+
+    // Starts this program again as the test and waits for its answer, at most 15 seconds.
+    int runProbe(bool zink)
+    {
+        std::vector<std::string> values;
+        for (char **e = environ; *e; ++e)
+            if (std::strncmp(*e, "MESA_LOADER_DRIVER_OVERRIDE=", 28) != 0)
+                values.emplace_back(*e);
+        if (zink)
+            values.emplace_back("MESA_LOADER_DRIVER_OVERRIDE=zink");
+        std::vector<char *> env;
+        for (std::string &v : values)
+            env.push_back(v.data());
+        env.push_back(nullptr);
+        char name[] = "ps2x-gpu-probe", option[] = "--gpu-probe", look[] = "look", full[] = "draw";
+        char *args[] = {name, option, zink ? full : look, nullptr};
+        pid_t pid = 0;
+        if (posix_spawn(&pid, "/proc/self/exe", nullptr, nullptr, args, env.data()) != 0)
+            return kProbeNoAnswer;
+        for (int waited = 0; waited < 15000; waited += 10)
+        {
+            int status = 0;
+            const pid_t done = waitpid(pid, &status, WNOHANG);
+            if (done == pid)
+                return WIFEXITED(status) ? WEXITSTATUS(status) : kProbeNoAnswer;
+            if (done < 0)
+                return kProbeNoAnswer;
+            usleep(10000);
+        }
+        kill(pid, SIGKILL);
+        waitpid(pid, nullptr, 0);
+        return kProbeNoAnswer;
+    }
+
+    bool hasAmdCard()
+    {
+        std::error_code ec;
+        for (std::filesystem::directory_iterator it("/sys/class/drm", ec), end; !ec && it != end; it.increment(ec))
+        {
+            std::ifstream file(it->path() / "device/vendor");
+            std::string vendor;
+            if (file >> vendor && vendor == "0x1002")
+                return true;
+        }
+        return false;
+    }
+}
+#endif
+
+int ps2xGpuPickDriver(int argc, char **argv)
+{
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (argc == 3 && std::strcmp(argv[1], "--gpu-probe") == 0)
+    {
+        const int result = probeDriver(std::strcmp(argv[2], "draw") == 0);
+        std::fflush(nullptr);
+        std::_Exit(result); // no driver cleanup, which could still crash
+    }
+    const char *setting = std::getenv("PS2X_ZINK");
+    const char *chosen = std::getenv("MESA_LOADER_DRIVER_OVERRIDE");
+    if (!rendererRequested() || (setting && setting[0] == '0') || (chosen && chosen[0]))
+        return -1;
+    if (!(setting && setting[0] == '1') && !hasAmdCard())
+        return -1;
+    // Only a clear "no interlock" from the normal driver leads any further, so cards that work are left alone.
+    if (const int normal = runProbe(false); normal != kProbeNoInterlock)
+    {
+        if (normal != kProbeWorks)
+            std::fprintf(stderr, "[gpu] the test of the normal OpenGL driver failed (%d); zink not tried\n", normal);
+        return -1;
+    }
+    const int result = runProbe(true);
+    if (result == kProbeWorks)
+    {
+        setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 1);
+        std::fprintf(stderr, "[gpu] this card's OpenGL driver has no fragment shader interlock; using zink (OpenGL on Vulkan), "
+                             "which passed the test\n");
+    }
+    else
+        std::fprintf(stderr, "[gpu] zink can't be used here (%s)\n",
+                     result == kProbeNoInterlock    ? "no fragment shader interlock: the card or Mesa is too old"
+                     : result == kProbeNoContext    ? "it did not start"
+                     : result == kProbeWrongPicture ? "it failed the drawing test"
+                     : result == kProbeSoftware     ? "no Vulkan driver for this card"
+                                                    : "it crashed or did not answer");
+#else
+    (void)argc;
+    (void)argv;
+#endif
+    return -1;
+}
 
 bool GSGpuRenderer::Enabled()
 {

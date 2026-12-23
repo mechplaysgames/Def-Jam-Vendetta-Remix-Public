@@ -110,3 +110,4 @@ python3 tools/scripts/mcroot_patch.py "$P"
 python3 tools/scripts/controls_patch.py "$P"
 python3 tools/scripts/ingamemenu_patch.py "$P"   # again: the menu has a Controls page
 python3 tools/scripts/realfullscreen_patch.py "$P"
+python3 tools/scripts/amdzink_patch.py "$P"

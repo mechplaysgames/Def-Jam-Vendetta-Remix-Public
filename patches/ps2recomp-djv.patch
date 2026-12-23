@@ -760,15 +760,16 @@ index 509fd07..5c9a1ba 100644
                             "__m128i mask = _mm_set_epi32({}, {}, {}, {}); "
                             "ctx->vu0_vf[{}] = _mm_blendv_ps(ctx->vu0_vf[{}], res, _mm_castsi128_ps(mask)); }}",
 diff --git a/ps2xRuntime/CMakeLists.txt b/ps2xRuntime/CMakeLists.txt
-index 1d95b1f..a789152 100644
+index 1d95b1f..355317a 100644
 --- a/ps2xRuntime/CMakeLists.txt
 +++ b/ps2xRuntime/CMakeLists.txt
-@@ -379,11 +379,14 @@ add_library(ps2_runtime STATIC
+@@ -379,11 +379,15 @@ add_library(ps2_runtime STATIC
      src/lib/game_overrides.cpp
      src/lib/gs/ps2_gif_arbiter.cpp
      src/lib/ps2_audio.cpp
 +    src/lib/ps2_wincrash.cpp
 +    src/lib/ps2_rumble.cpp
++    src/lib/ps2_slowdown.cpp
      src/lib/ps2_audio_vag.cpp
      src/lib/ps2_audio_stream.cpp
      src/lib/gs/ps2_gs_memory.cpp
@@ -778,7 +779,7 @@ index 1d95b1f..a789152 100644
      src/lib/ps2_iop_host.cpp
      src/lib/ps2_memory.cpp
      src/lib/ps2_ipu.cpp
-@@ -395,6 +398,7 @@ add_library(ps2_runtime STATIC
+@@ -395,6 +399,7 @@ add_library(ps2_runtime STATIC
      src/lib/vu/ps2_vu1_core.cpp
      src/lib/vu/ps2_vu1_upper.cpp
      src/lib/vu/ps2_vu1_lower.cpp
@@ -786,7 +787,7 @@ index 1d95b1f..a789152 100644
      src/lib/games_database.cpp
  )
  
-@@ -610,3 +614,10 @@ endif()
+@@ -610,3 +615,10 @@ endif()
  install(DIRECTORY include/
      DESTINATION include
  )
@@ -832,18 +833,19 @@ index 06d1dc1..488dd65 100644
  
      struct EeExitHandlerRegistration
 diff --git a/ps2xRuntime/include/ps2_runtime_macros.h b/ps2xRuntime/include/ps2_runtime_macros.h
-index 65be538..1866ac0 100644
+index 65be538..d2a0fc8 100644
 --- a/ps2xRuntime/include/ps2_runtime_macros.h
 +++ b/ps2xRuntime/include/ps2_runtime_macros.h
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  #ifndef PS2_RUNTIME_MACROS_H
  #define PS2_RUNTIME_MACROS_H
  #include <cstdint>
++#include "ps2x_aspect.h"
 +#include <cstdlib>
  #include <cmath>
  #include <cstring>
  #include <bit>
-@@ -293,6 +294,52 @@ inline float ps2_fmul(float a, float b)
+@@ -293,6 +295,52 @@ inline float ps2_fmul(float a, float b)
      return ps2_fnormal(r) ? r : ps2_fmul_slow(a, b);
  }
  
@@ -896,7 +898,7 @@ index 65be538..1866ac0 100644
  inline float ps2_fdiv(float a, float b)
  {
      const float r = a / b;
-@@ -715,8 +762,8 @@ inline __m128i ps2_psubsw(__m128i a, __m128i b)
+@@ -715,8 +763,8 @@ inline __m128i ps2_psubsw(__m128i a, __m128i b)
  #define PS2_PCEQB(a, b) _mm_cmpeq_epi8((__m128i)(a), (__m128i)(b))
  
  // Packed Absolute (PABS)
@@ -907,7 +909,7 @@ index 65be538..1866ac0 100644
  #define PS2_PABSB(a) _mm_abs_epi8((__m128i)(a))
  
  // Packed Pack (PPAC) - Packs larger elements into smaller ones
-@@ -766,8 +813,10 @@ inline __m128i ps2_ppacb(__m128i rs, __m128i rt)
+@@ -766,8 +814,10 @@ inline __m128i ps2_ppacb(__m128i rs, __m128i rt)
  #define PS2_PPACB(a, b) ps2_ppacb((__m128i)(a), (__m128i)(b))
  
  // Packed Interleave (PINT)
@@ -920,7 +922,7 @@ index 65be538..1866ac0 100644
  
  // Packed Multiply-Add (PMADD)
  #define PS2_PMADDW(a, b) _mm_add_epi32(_mm_mullo_epi32(_mm_shuffle_epi32((__m128i)(a), _MM_SHUFFLE(1, 0, 3, 2)), _mm_shuffle_epi32((__m128i)(b), _MM_SHUFFLE(1, 0, 3, 2))), _mm_mullo_epi32(_mm_shuffle_epi32((__m128i)(a), _MM_SHUFFLE(3, 2, 1, 0)), _mm_shuffle_epi32((__m128i)(b), _MM_SHUFFLE(3, 2, 1, 0))))
-@@ -921,24 +970,47 @@ inline void ps2_pmthl_lw(Ctx *ctx, __m128i value)
+@@ -921,24 +971,50 @@ inline void ps2_pmthl_lw(Ctx *ctx, __m128i value)
  #define FPU_FLOOR_W_S(a) ((int32_t)floorf((float)(a)))
  #define FPU_CVT_S_W(a) ((float)(int32_t)(a))
  #define FPU_CVT_S_L(a) ((float)(int64_t)(a))
@@ -933,10 +935,13 @@ index 65be538..1866ac0 100644
 +        return INT32_MIN;
 +    return (int32_t)value;
 +}
-+static inline bool ps2xWidescreen()
++// The game's projection takes the picture's height over its width: 0.75, or that of the shape shown (ps2x_aspect.h)
++static inline uint32_t ps2xProjectionBits()
 +{
-+    static const bool on = []() { const char *v = std::getenv("PS2X_WIDESCREEN"); return v && v[0] != '\0' && v[0] != '0'; }();
-+    return on;
++    const float f = 1.0f / ps2x_aspect::view();
++    uint32_t bits;
++    std::memcpy(&bits, &f, sizeof(bits));
++    return bits;
 +}
 +#define FPU_CVT_W_S(a) (ps2xCvtWS((float)(a)))
  #define FPU_CVT_L_S(a) ((int64_t)(float)(a))
@@ -983,7 +988,7 @@ index 65be538..1866ac0 100644
  
  // QFSRV: Quadword Funnel Shift Right Variable
  // Concatenates rs || rt (256 bits) and right-shifts by SA bits, taking lower 128 bits.
-@@ -1023,9 +1095,10 @@ inline __m128i ps2_qfsrv(__m128i rs, __m128i rt, uint32_t sa)
+@@ -1023,9 +1099,10 @@ inline __m128i ps2_qfsrv(__m128i rs, __m128i rt, uint32_t sa)
  }
  #define PS2_QFSRV(rs, rt, sa) ps2_qfsrv((__m128i)(rs), (__m128i)(rt), (uint32_t)(sa))
  #define PS2_PCPYLD(rs, rt) _mm_unpacklo_epi64(rt, rs)
@@ -997,6 +1002,107 @@ index 65be538..1866ac0 100644
  
  // Additional VU0 operations
  #define PS2_VSQRT(x) sqrtf(x)
+diff --git a/ps2xRuntime/include/ps2x_aspect.h b/ps2xRuntime/include/ps2x_aspect.h
+new file mode 100644
+index 0000000..2c524ea
+--- /dev/null
++++ b/ps2xRuntime/include/ps2x_aspect.h
+@@ -0,0 +1,95 @@
++// The picture shapes the game can be shown in, shared by the launcher, the settings panel and the game itself
++// (rebuild_game.sh copies this file into the runtime).
++//   PS2X_ASPECT      "<width>:<height>" of the picture on screen, or "native" (square PS2 pixels)
++//   PS2X_WIDESCREEN  1: the 3D view is as wide as that shape, rather than a stretched 4:3 view
++#pragma once
++#include <cmath>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <string>
++
++namespace ps2x_aspect
++{
++    struct Shape
++    {
++        const char *name;
++        const char *env;
++        float from, to; // a screen between these is filled exactly: "21:9" screens are 2.33 to 2.40 wide
++    };
++    // The place in this list is what launcher.cfg stores, so new shapes go at the end; kOrder is the order on screen.
++    inline constexpr Shape kShapes[] = {
++        {"4:3", "4:3", 0.0f, 0.0f},
++        {"16:9 widescreen", "16:9", 0.0f, 0.0f},
++        {"Native pixels", "native", 0.0f, 0.0f},
++        {"21:9 ultrawide", "64:27", 2.2f, 2.5f},
++        {"32:9 super ultrawide", "32:9", 3.4f, 3.7f},
++    };
++    inline constexpr int kCount = 5;
++    inline constexpr int kOrder[kCount] = {0, 1, 3, 4, 2};
++
++    inline int step(int shape, int change) // the shape to the left (-1) or right (1) of this one in a menu
++    {
++        for (int i = 0; i < kCount; ++i)
++            if (kOrder[i] == shape)
++                return kOrder[(i + change + kCount) % kCount];
++        return 1;
++    }
++    inline bool wide(int shape) { return shape == 1 || shape >= 3; }
++
++    // "3440:1440" gives 2.39, "native" gives 0, and anything unreadable 4:3
++    inline float parse(const char *v)
++    {
++        float w = 0.0f, h = 0.0f;
++        if (v && !std::strcmp(v, "native"))
++            return 0.0f;
++        if (v && std::sscanf(v, "%f:%f", &w, &h) == 2 && w > 0.0f && h > 0.0f && w / h >= 1.0f && w / h <= 5.0f)
++            return w / h;
++        return 4.0f / 3.0f;
++    }
++
++    // Which shape in the list a PS2X_ASPECT value stands for (a screen's exact size counts as its shape)
++    inline int fromEnv(const char *v)
++    {
++        const float a = parse(v);
++        if (a == 0.0f)
++            return 2;
++        for (int i = 3; i < kCount; ++i)
++            if (a >= kShapes[i].from && a <= kShapes[i].to)
++                return i;
++        return a > 1.7f && a < 1.8f ? 1 : 0;
++    }
++
++    // PS2X_ASPECT for a shape on this screen
++    inline std::string env(int shape, int screenW, int screenH)
++    {
++        const Shape &s = kShapes[shape];
++        if (s.to > 0.0f && screenW > 0 && screenH > 0)
++        {
++            const float a = static_cast<float>(screenW) / static_cast<float>(screenH);
++            if (a >= s.from && a <= s.to)
++                return std::to_string(screenW) + ":" + std::to_string(screenH);
++        }
++        return s.env;
++    }
++
++    // Width over height of the running game's 3D view
++    inline float view()
++    {
++        static const float a = []
++        {
++            const char *w = std::getenv("PS2X_WIDESCREEN");
++            if (!w || w[0] == '\0' || w[0] == '0')
++                return 4.0f / 3.0f;
++            const float shown = parse(std::getenv("PS2X_ASPECT"));
++            return shown > 1.34f ? shown : 16.0f / 9.0f;
++        }();
++        return a;
++    }
++
++    // The game leaves out crowd rows outside this angle to each side of the view (radians), made for 4:3
++    inline float cullAngle(float angle)
++    {
++        return view() > 1.34f ? std::atan(std::tan(angle) * view() * 0.75f) : angle;
++    }
++}
 diff --git a/ps2xRuntime/include/ps2x_controls.h b/ps2xRuntime/include/ps2x_controls.h
 new file mode 100644
 index 0000000..44a72c6
@@ -2007,10 +2113,198 @@ index f6f3e41..be414cd 100644
 +    }
 +}
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
-index 743ede1..ef7137c 100644
+index 743ede1..3e6c05e 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/LibC.cpp
-@@ -1209,10 +1209,18 @@ namespace ps2_stubs
+@@ -947,14 +947,46 @@ namespace ps2_stubs
+         setReturnS32(ctx, ret);
+     }
+ 
++    // double_math_patch.py: a PS2 double travels in the general registers ($a0, $a1, back in $v0), never in $f12
++    static double guestDouble(const R5900Context *ctx, int reg)
++    {
++        const uint64_t bits = GPR_U64(ctx, reg);
++        double value;
++        std::memcpy(&value, &bits, sizeof(value));
++        return value;
++    }
++
++    static void returnGuestDouble(R5900Context *ctx, double value)
++    {
++        uint64_t bits;
++        std::memcpy(&bits, &value, sizeof(bits));
++        setReturnU64(ctx, bits);
++    }
++
++    static bool oldFloatLibm()
++    {
++        static const bool on = std::getenv("PS2X_FLOAT_LIBM") != nullptr;
++        return on;
++    }
++
+     void sqrt(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::sqrt(guestDouble(ctx, 4)));
++            return;
++        }
+         float arg = ctx->f[12];
+         ctx->f[0] = ::sqrtf(arg);
+     }
+ 
+     void sin(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::sin(guestDouble(ctx, 4)));
++            return;
++        }
+         float arg = ctx->f[12];
+         ctx->f[0] = ::sinf(arg);
+     }
+@@ -969,6 +1001,11 @@ namespace ps2_stubs
+ 
+     void cos(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::cos(guestDouble(ctx, 4)));
++            return;
++        }
+         float arg = ctx->f[12];
+         ctx->f[0] = ::cosf(arg);
+     }
+@@ -983,11 +1020,9 @@ namespace ps2_stubs
+     void __ieee754_rem_pio2f(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
+         const float x = ctx->f[12];
+-        constexpr float kPi = 3.14159265358979323846f;
+-        constexpr float kHalfPi = kPi * 0.5f;
+-        constexpr float kInvHalfPi = 2.0f / kPi;
+-        const int32_t n = static_cast<int32_t>(std::nearbyintf(x * kInvHalfPi));
+-        const float y0 = x - (static_cast<float>(n) * kHalfPi);
++        constexpr double kHalfPi = 1.57079632679489661923;
++        const int32_t n = static_cast<int32_t>(std::floor(x / kHalfPi + 0.5));
++        const float y0 = static_cast<float>(x - n * kHalfPi);
+         const float y1 = 0.0f;
+ 
+         const uint32_t yOutAddr = getRegU32(ctx, 4);
+@@ -1005,12 +1040,22 @@ namespace ps2_stubs
+ 
+     void tan(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::tan(guestDouble(ctx, 4)));
++            return;
++        }
+         float arg = ctx->f[12];
+         ctx->f[0] = ::tanf(arg);
+     }
+ 
+     void atan2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::atan2(guestDouble(ctx, 4), guestDouble(ctx, 5)));
++            return;
++        }
+         float y = ctx->f[12];
+         float x = ctx->f[14];
+         ctx->f[0] = ::atan2f(y, x);
+@@ -1018,6 +1063,11 @@ namespace ps2_stubs
+ 
+     void pow(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::pow(guestDouble(ctx, 4), guestDouble(ctx, 5)));
++            return;
++        }
+         float base = ctx->f[12];
+         float exp = ctx->f[14];
+         ctx->f[0] = ::powf(base, exp);
+@@ -1025,36 +1075,66 @@ namespace ps2_stubs
+ 
+     void exp(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::exp(guestDouble(ctx, 4)));
++            return;
++        }
+         float arg = ctx->f[12];
+         ctx->f[0] = ::expf(arg);
+     }
+ 
+     void log(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::log(guestDouble(ctx, 4)));
++            return;
++        }
+         float arg = ctx->f[12];
+         ctx->f[0] = ::logf(arg);
+     }
+ 
+     void log10(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::log10(guestDouble(ctx, 4)));
++            return;
++        }
+         float arg = ctx->f[12];
+         ctx->f[0] = ::log10f(arg);
+     }
+ 
+     void ceil(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::ceil(guestDouble(ctx, 4)));
++            return;
++        }
+         float arg = ctx->f[12];
+         ctx->f[0] = ::ceilf(arg);
+     }
+ 
+     void floor(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::floor(guestDouble(ctx, 4)));
++            return;
++        }
+         float arg = ctx->f[12];
+         ctx->f[0] = ::floorf(arg);
+     }
+ 
+     void fabs(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::fabs(guestDouble(ctx, 4)));
++            return;
++        }
+         float arg = ctx->f[12];
+         ctx->f[0] = ::fabsf(arg);
+     }
+@@ -1071,6 +1151,11 @@ namespace ps2_stubs
+ 
+     void atan(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
+     {
++        if (!oldFloatLibm())
++        {
++            returnGuestDouble(ctx, ::atan(guestDouble(ctx, 4)));
++            return;
++        }
+         float in = ctx ? ctx->f[12] : 0.0f;
+         if (in == 0.0f)
+         {
+@@ -1209,10 +1294,18 @@ namespace ps2_stubs
          }
          else
          {
@@ -2965,10 +3259,10 @@ index 564d873..8d213cb 100644
          if (cmdPtr != 0u)
          {
 diff --git a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
-index b9551a3..61c0c9c 100644
+index b9551a3..d873dc5 100644
 --- a/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
 +++ b/ps2xRuntime/src/lib/Kernel/Stubs/Pad.cpp
-@@ -1,6 +1,276 @@
+@@ -1,6 +1,277 @@
  #include "Common.h"
  #include "Pad.h"
  
@@ -3241,11 +3535,12 @@ index b9551a3..61c0c9c 100644
 +std::atomic<int> g_ps2xCheats{0}; // the in-game menu's Cheats page (cheats_patch.py): 1 unlock all, 2 health, 4 momentum, 8 story select, 16 training numbers, 32 player 2 health
 +std::atomic<float> g_ps2xTraining[8]; // training overlay: player 1 health, maximum, cap, momentum, then the same for player 2
 +std::atomic<int> g_ps2xFight[10]; // achievements and stats: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state (2 on), how the fight ended, (free), fighters in the match, player 3 and player 4 fighter (-1 none), player 2 is player 1's partner
++extern std::atomic<int> g_ps2xStage; // ps2_slowdown.cpp: the stage of the fight
 +std::atomic<float> g_ps2xOthers[6]; // player 3 health, maximum and cap, then player 4's
  namespace ps2_stubs
  {
      namespace
-@@ -14,7 +284,7 @@ namespace ps2_stubs
+@@ -14,7 +285,7 @@ namespace ps2_stubs
          constexpr int32_t kPadStateExecCmd = 5;
          constexpr int32_t kPadStateStable = 6;
          constexpr size_t kPadPortCount = 2;
@@ -3254,7 +3549,7 @@ index b9551a3..61c0c9c 100644
          // libpad2 (scePad2*) talks to dbcman on the IOP; these handlers serve its sockets from the
          // same host input as libpad.
          constexpr int32_t kPad2StateNoLink = 0;
-@@ -74,7 +344,15 @@ namespace ps2_stubs
+@@ -74,7 +345,15 @@ namespace ps2_stubs
          std::mutex g_padStateMutex;
          bool g_padOverrideEnabled = false;
          PadInputState g_padOverrideState{};
@@ -3271,7 +3566,7 @@ index b9551a3..61c0c9c 100644
  
          struct Pad2Socket
          {
-@@ -102,6 +380,9 @@ namespace ps2_stubs
+@@ -102,6 +381,9 @@ namespace ps2_stubs
  
          int findFirstGamepad()
          {
@@ -3281,7 +3576,7 @@ index b9551a3..61c0c9c 100644
              for (int i = 0; i < 4; ++i)
              {
                  if (IsGamepadAvailable(i))
-@@ -156,6 +437,559 @@ namespace ps2_stubs
+@@ -156,6 +438,562 @@ namespace ps2_stubs
              setButton(state, kPadBtnStart, IsGamepadButtonDown(gamepad, GAMEPAD_BUTTON_MIDDLE_RIGHT));
          }
  
@@ -3741,6 +4036,9 @@ index b9551a3..61c0c9c 100644
 +                g_ps2xFight[0].store(ids[0], std::memory_order_relaxed);
 +                g_ps2xFight[1].store(ids[1], std::memory_order_relaxed);
 +                g_ps2xFight[2].store(type, std::memory_order_relaxed);
++                int32_t stage = -1; // 0x2361D4: the stage chosen (the numbers are in tools/perf/ps2x_slowdown.cpp)
++                std::memcpy(&stage, rdram + 0x2361D4u, sizeof(stage));
++                g_ps2xStage.store(stage, std::memory_order_relaxed);
 +                g_ps2xFight[3].store(rdram[0x2303CBu], std::memory_order_relaxed);
 +                // how the fight ended, from the game's own result (0x237386): 0x10 pin, 0x08 submission, 0x40 knockout;
 +                // 0 until it's over
@@ -3841,7 +4139,7 @@ index b9551a3..61c0c9c 100644
          void applyKeyboardState(PadInputState &state, bool allowAnalog)
          {
              if (!IsWindowReady())
-@@ -212,10 +1046,9 @@ namespace ps2_stubs
+@@ -212,10 +1050,9 @@ namespace ps2_stubs
  
          void resetPadStateLocked()
          {
@@ -3855,7 +4153,7 @@ index b9551a3..61c0c9c 100644
          }
  
          PadPortState *lookupPadPortStateLocked(int port, int slot)
-@@ -228,7 +1061,7 @@ namespace ps2_stubs
+@@ -228,7 +1065,7 @@ namespace ps2_stubs
              {
                  return nullptr;
              }
@@ -3864,7 +4162,7 @@ index b9551a3..61c0c9c 100644
          }
  
          void initializePadPortLocked(PadPortState &portState, uint32_t dmaAddr)
-@@ -263,7 +1096,7 @@ namespace ps2_stubs
+@@ -263,7 +1100,7 @@ namespace ps2_stubs
          void fillPadStatus(uint8_t *data, const PadInputState &state, const PadPortState &portState)
          {
              std::memset(data, 0, 32);
@@ -3873,7 +4171,7 @@ index b9551a3..61c0c9c 100644
              data[2] = static_cast<uint8_t>(state.buttons & 0xFFu);
              data[3] = static_cast<uint8_t>((state.buttons >> 8) & 0xFFu);
              data[4] = state.rx;
-@@ -291,6 +1124,9 @@ namespace ps2_stubs
+@@ -291,6 +1128,9 @@ namespace ps2_stubs
                  return false;
              }
  
@@ -3883,7 +4181,7 @@ index b9551a3..61c0c9c 100644
              PadPortState portState;
              {
                  std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -317,7 +1153,7 @@ namespace ps2_stubs
+@@ -317,7 +1157,7 @@ namespace ps2_stubs
              if (!useOverride)
              {
                  uint8_t backendData[32]{};
@@ -3892,7 +4190,7 @@ index b9551a3..61c0c9c 100644
                  {
                      state.buttons = static_cast<uint16_t>(backendData[2] | (backendData[3] << 8));
                      state.rx = backendData[4];
-@@ -326,11 +1162,47 @@ namespace ps2_stubs
+@@ -326,11 +1166,47 @@ namespace ps2_stubs
                      state.ly = backendData[7];
                      usedBackend = true;
                  }
@@ -3941,7 +4239,7 @@ index b9551a3..61c0c9c 100644
              }
  
              fillPadStatus(outData, state, portState);
-@@ -360,6 +1232,7 @@ namespace ps2_stubs
+@@ -360,6 +1236,7 @@ namespace ps2_stubs
  
      void scePadEnd(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3949,7 +4247,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          {
-@@ -371,6 +1244,7 @@ namespace ps2_stubs
+@@ -371,6 +1248,7 @@ namespace ps2_stubs
  
      void scePadEnterPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3957,7 +4255,7 @@ index b9551a3..61c0c9c 100644
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
          PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
-@@ -389,6 +1263,7 @@ namespace ps2_stubs
+@@ -389,6 +1267,7 @@ namespace ps2_stubs
  
      void scePadExitPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3965,7 +4263,7 @@ index b9551a3..61c0c9c 100644
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
          PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
-@@ -407,6 +1282,7 @@ namespace ps2_stubs
+@@ -407,6 +1286,7 @@ namespace ps2_stubs
  
      void scePadGetButtonMask(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3973,7 +4271,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -418,6 +1294,7 @@ namespace ps2_stubs
+@@ -418,6 +1298,7 @@ namespace ps2_stubs
  
      void scePadGetDmaStr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3981,7 +4279,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -429,6 +1306,7 @@ namespace ps2_stubs
+@@ -429,6 +1310,7 @@ namespace ps2_stubs
  
      void scePadGetFrameCount(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3989,7 +4287,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          static std::atomic<uint32_t> frameCount{0};
-@@ -437,6 +1315,7 @@ namespace ps2_stubs
+@@ -437,6 +1319,7 @@ namespace ps2_stubs
  
      void scePadGetModVersion(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -3997,7 +4295,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          // Arbitrary non-zero module version.
-@@ -445,6 +1324,7 @@ namespace ps2_stubs
+@@ -445,6 +1328,7 @@ namespace ps2_stubs
  
      void scePadGetPortMax(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4005,7 +4303,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          setReturnS32(ctx, 2);
-@@ -452,6 +1332,7 @@ namespace ps2_stubs
+@@ -452,6 +1336,7 @@ namespace ps2_stubs
  
      void scePadGetReqState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4013,7 +4311,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -462,21 +1343,32 @@ namespace ps2_stubs
+@@ -462,21 +1347,32 @@ namespace ps2_stubs
  
      void scePadGetSlotMax(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4049,7 +4347,7 @@ index b9551a3..61c0c9c 100644
          {
              if (portState->transientState != 0u)
              {
-@@ -493,6 +1385,7 @@ namespace ps2_stubs
+@@ -493,6 +1389,7 @@ namespace ps2_stubs
  
      void scePadInfoAct(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4057,7 +4355,7 @@ index b9551a3..61c0c9c 100644
          const int32_t act = static_cast<int32_t>(getRegU32(ctx, 6));
          std::lock_guard<std::mutex> lock(g_padStateMutex);
          const PadPortState *portState = lookupPadPortStateLocked(static_cast<int>(getRegU32(ctx, 4)),
-@@ -513,6 +1406,7 @@ namespace ps2_stubs
+@@ -513,6 +1410,7 @@ namespace ps2_stubs
  
      void scePadInfoComb(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4065,7 +4363,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          // No combined modes reported.
-@@ -521,6 +1415,7 @@ namespace ps2_stubs
+@@ -521,6 +1419,7 @@ namespace ps2_stubs
  
      void scePadInfoMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4073,7 +4371,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
  
-@@ -569,6 +1464,7 @@ namespace ps2_stubs
+@@ -569,6 +1468,7 @@ namespace ps2_stubs
  
      void scePadInfoPressMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4081,7 +4379,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -579,6 +1475,7 @@ namespace ps2_stubs
+@@ -579,6 +1479,7 @@ namespace ps2_stubs
  
      void scePadInit(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4089,7 +4387,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          {
-@@ -590,11 +1487,13 @@ namespace ps2_stubs
+@@ -590,11 +1491,13 @@ namespace ps2_stubs
  
      void scePadInit2(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4103,7 +4401,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -615,6 +1514,7 @@ namespace ps2_stubs
+@@ -615,6 +1518,7 @@ namespace ps2_stubs
  
      void scePadPortOpen(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4111,7 +4409,7 @@ index b9551a3..61c0c9c 100644
          (void)runtime;
          const uint32_t dmaAddr = getRegU32(ctx, 6);
          uint8_t *dmaStr = getMemPtr(rdram, dmaAddr);
-@@ -645,6 +1545,8 @@ namespace ps2_stubs
+@@ -645,6 +1549,8 @@ namespace ps2_stubs
      void scePadRead(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
          const int port = static_cast<int>(getRegU32(ctx, 4));
@@ -4120,7 +4418,7 @@ index b9551a3..61c0c9c 100644
          const int slot = static_cast<int>(getRegU32(ctx, 5));
          const uint32_t dataAddr = getRegU32(ctx, 6);
          uint8_t *data = getMemPtr(rdram, dataAddr);
-@@ -682,11 +1584,21 @@ namespace ps2_stubs
+@@ -682,11 +1588,21 @@ namespace ps2_stubs
              }
          });
  
@@ -4142,7 +4440,7 @@ index b9551a3..61c0c9c 100644
          (void)runtime;
          const uint32_t state = getRegU32(ctx, 4);
          const uint32_t strAddr = getRegU32(ctx, 5);
-@@ -703,22 +1615,61 @@ namespace ps2_stubs
+@@ -703,22 +1619,61 @@ namespace ps2_stubs
          setReturnS32(ctx, 0);
      }
  
@@ -4206,7 +4504,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -735,6 +1686,7 @@ namespace ps2_stubs
+@@ -735,6 +1690,7 @@ namespace ps2_stubs
  
      void scePadSetMainMode(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4214,7 +4512,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -754,6 +1706,7 @@ namespace ps2_stubs
+@@ -754,6 +1710,7 @@ namespace ps2_stubs
  
      void scePadSetReqState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4222,7 +4520,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          std::lock_guard<std::mutex> lock(g_padStateMutex);
-@@ -769,6 +1722,7 @@ namespace ps2_stubs
+@@ -769,6 +1726,7 @@ namespace ps2_stubs
  
      void scePadSetVrefParam(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4230,7 +4528,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          setReturnS32(ctx, 1);
-@@ -776,6 +1730,7 @@ namespace ps2_stubs
+@@ -776,6 +1734,7 @@ namespace ps2_stubs
  
      void scePadSetWarningLevel(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4238,7 +4536,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          setReturnS32(ctx, 0);
-@@ -783,6 +1738,7 @@ namespace ps2_stubs
+@@ -783,6 +1742,7 @@ namespace ps2_stubs
  
      void scePadStateIntToStr(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4246,7 +4544,7 @@ index b9551a3..61c0c9c 100644
          (void)runtime;
          const uint32_t state = getRegU32(ctx, 4);
          const uint32_t strAddr = getRegU32(ctx, 5);
-@@ -818,6 +1774,7 @@ namespace ps2_stubs
+@@ -818,6 +1778,7 @@ namespace ps2_stubs
  
      void scePad2Init(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4254,7 +4552,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          {
-@@ -833,11 +1790,13 @@ namespace ps2_stubs
+@@ -833,11 +1794,13 @@ namespace ps2_stubs
  
      void scePad2End(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4268,7 +4566,7 @@ index b9551a3..61c0c9c 100644
          (void)runtime;
          // scePad2SocketParam: { int option; int port; int slot; int number; }
          const uint32_t paramAddr = getRegU32(ctx, 4);
-@@ -881,6 +1840,7 @@ namespace ps2_stubs
+@@ -881,6 +1844,7 @@ namespace ps2_stubs
  
      void scePad2DeleteSocket(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4276,7 +4574,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          const uint32_t index = getRegU32(ctx, 4);
-@@ -896,6 +1856,7 @@ namespace ps2_stubs
+@@ -896,6 +1860,7 @@ namespace ps2_stubs
  
      void scePad2GetState(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4284,7 +4582,7 @@ index b9551a3..61c0c9c 100644
          (void)rdram;
          (void)runtime;
          const uint32_t index = getRegU32(ctx, 4);
-@@ -906,6 +1867,7 @@ namespace ps2_stubs
+@@ -906,6 +1871,7 @@ namespace ps2_stubs
  
      void scePad2GetButtonProfile(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4292,7 +4590,7 @@ index b9551a3..61c0c9c 100644
          (void)runtime;
          const uint32_t index = getRegU32(ctx, 4);
          uint8_t *profile = getMemPtr(rdram, getRegU32(ctx, 5));
-@@ -923,6 +1885,7 @@ namespace ps2_stubs
+@@ -923,6 +1889,7 @@ namespace ps2_stubs
  
      void scePad2Read(uint8_t *rdram, R5900Context *ctx, PS2Runtime *runtime)
      {
@@ -4300,7 +4598,7 @@ index b9551a3..61c0c9c 100644
          const uint32_t index = getRegU32(ctx, 4);
          const uint32_t dataAddr = getRegU32(ctx, 5);
          uint8_t *data = getMemPtr(rdram, dataAddr);
-@@ -998,7 +1961,7 @@ namespace ps2_stubs
+@@ -998,7 +1965,7 @@ namespace ps2_stubs
              {
                  for (size_t slot = 0; slot < kPadDebugSlotCount; ++slot)
                  {
@@ -5877,18 +6175,19 @@ index 0000000..b60326e
 +void ps2xRumbleEnable(bool on) { ps2xRumbleSetLevel(on ? 3 : 0); }
 +bool ps2xRumbleEnabled() { return enabled(); }
 diff --git a/ps2xRuntime/src/lib/ps2_runtime.cpp b/ps2xRuntime/src/lib/ps2_runtime.cpp
-index e60e0ba..184446d 100644
+index e60e0ba..439c91c 100644
 --- a/ps2xRuntime/src/lib/ps2_runtime.cpp
 +++ b/ps2xRuntime/src/lib/ps2_runtime.cpp
-@@ -15,6 +15,7 @@
+@@ -15,6 +15,8 @@
  #include "ps2_iop_host.h"
  #include "ps2_audio_stream.h"
  #include "ps2x/iop/iop_subsystem.h"
 +#include "ps2x_window_check.h"
++#include "ps2x_aspect.h"
  
  #include <iostream>
  #include <stdexcept>
-@@ -25,11 +26,201 @@
+@@ -25,11 +27,201 @@
  #include <limits>
  #include <chrono>
  #include <atomic>
@@ -6090,7 +6389,7 @@ index e60e0ba..184446d 100644
  
  namespace ps2_stubs
  {
-@@ -111,7 +302,12 @@ namespace
+@@ -111,7 +303,12 @@ namespace
          bool wrapped = false;
      };
  
@@ -6104,7 +6403,7 @@ index e60e0ba..184446d 100644
  
      bool computeFileCrc32(const std::string &path, uint32_t &crcOut)
      {
-@@ -429,6 +625,105 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
+@@ -429,6 +626,105 @@ static void UploadFrame(Texture2D &tex, PS2Runtime *rt, uint32_t &outWidth, uint
                               static_cast<double>(pushed - s_lastPushed) / elapsed,
                               static_cast<unsigned long long>(underruns - s_lastUnderruns),
                               static_cast<unsigned long long>(audioDrops - s_lastAudioDrops));
@@ -6210,7 +6509,7 @@ index e60e0ba..184446d 100644
                  s_lastReport = now;
                  s_lastTick = currentTick;
                  s_hostFrames = 0u;
-@@ -763,9 +1058,14 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -763,9 +1059,14 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -6225,7 +6524,7 @@ index e60e0ba..184446d 100644
                                       cpuContext->vu0_vpu_stat =
                                           (cpuContext->vu0_vpu_stat & ~0x0600u) |
                                           (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
-@@ -781,9 +1081,14 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -781,9 +1082,14 @@ bool PS2Runtime::syncCoreSubsystems()
                                           (cpuContext->vu0_fbrst & (1u << 10)) != 0u;
                                       m_vu1.state().tBitEnabled =
                                           (cpuContext->vu0_fbrst & (1u << 11)) != 0u;
@@ -6240,7 +6539,7 @@ index e60e0ba..184446d 100644
                                       cpuContext->vu0_vpu_stat =
                                           (cpuContext->vu0_vpu_stat & ~0x0600u) |
                                           (m_vu1.state().stoppedByD ? 0x0200u : 0u) |
-@@ -799,6 +1104,7 @@ bool PS2Runtime::syncCoreSubsystems()
+@@ -799,6 +1105,7 @@ bool PS2Runtime::syncCoreSubsystems()
  
  bool PS2Runtime::initialize(const char *title)
  {
@@ -6248,7 +6547,7 @@ index e60e0ba..184446d 100644
      try
      {
          if (!m_memory.initialize())
-@@ -816,11 +1122,19 @@ bool PS2Runtime::initialize(const char *title)
+@@ -816,11 +1123,19 @@ bool PS2Runtime::initialize(const char *title)
          InitWindow(HOST_WINDOW_WIDTH, HOST_WINDOW_HEIGHT, title); // raylib vita does not support audio
  #else
          SetConfigFlags(FLAG_WINDOW_RESIZABLE);
@@ -6269,7 +6568,7 @@ index e60e0ba..184446d 100644
          if (m_debugUiInitCallback)
          {
              m_debugUiInitCallback(*this, m_debugUiUserData);
-@@ -1148,6 +1462,18 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
+@@ -1148,6 +1463,18 @@ void PS2Runtime::configureIoPathsFromElf(const std::string &elfPath)
          paths.cdRoot = paths.elfDirectory;
          paths.mcRoot = paths.elfDirectory / "mc0";
      }
@@ -6288,7 +6587,7 @@ index e60e0ba..184446d 100644
  
      setIoPaths(paths);
  }
-@@ -1431,6 +1757,177 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
+@@ -1431,6 +1758,177 @@ void PS2Runtime::reportMissingFunction(uint8_t *rdram,
      }
  }
  
@@ -6466,7 +6765,7 @@ index e60e0ba..184446d 100644
  bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
                                       R5900Context *ctx,
                                       uint32_t targetPc,
-@@ -1450,6 +1947,63 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1450,6 +1948,63 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
          return false;
      }
  
@@ -6530,7 +6829,7 @@ index e60e0ba..184446d 100644
      if (!isCall)
      {
          if (!hasFunction(targetPc))
-@@ -1485,6 +2039,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1485,6 +2040,7 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      RecompiledFunction targetFn = lookupFunction(targetPc);
      const uint32_t entryPc = ctx->pc;
@@ -6538,7 +6837,7 @@ index e60e0ba..184446d 100644
      targetFn(rdram, ctx, this);
  
      if (isStopRequested() || ctx->pc == 0u)
-@@ -1494,7 +2049,20 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
+@@ -1494,7 +2050,20 @@ bool PS2Runtime::dispatchGuestBranch(uint8_t *rdram,
  
      if (ctx->pc == entryPc)
      {
@@ -6560,7 +6859,7 @@ index e60e0ba..184446d 100644
      }
  
      return ctx->pc == fallthroughPc;
-@@ -2116,7 +2684,29 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
+@@ -2116,7 +2685,29 @@ void PS2Runtime::excludeAsyncCallbackStackRange(uint32_t base, uint32_t end)
                    << std::dec << "; callbacks may corrupt it" << std::endl;
          return;
      }
@@ -6591,7 +6890,7 @@ index e60e0ba..184446d 100644
  }
  
  uint8_t PS2Runtime::Load8(uint8_t *rdram, R5900Context *ctx, uint32_t vaddr)
-@@ -2315,6 +2905,23 @@ void PS2Runtime::postEeEvent(EeEvent event)
+@@ -2315,6 +2906,23 @@ void PS2Runtime::postEeEvent(EeEvent event)
      m_eeScheduler->postEvent(event);
  }
  
@@ -6615,7 +6914,20 @@ index e60e0ba..184446d 100644
  bool PS2Runtime::eeCheckpointDue(uint32_t cycles) noexcept
  {
      return m_eeScheduler->checkpointDue(cycles);
-@@ -2543,29 +3150,457 @@ void PS2Runtime::run()
+@@ -2486,6 +3094,12 @@ void PS2Runtime::run()
+     std::thread gameThread([&]()
+                            {
+         ThreadNaming::SetCurrentThreadName("GameThread");
++        {
++            // eeround_patch.py: the EE rounds toward zero and has no denormals (all exceptions stay masked)
++            const char *round = std::getenv("PS2X_EE_ROUND");
++            if (!round || std::string(round) != "nearest")
++                _mm_setcsr(0x1F80u | 0x6000u | 0x8000u | 0x0040u); // toward zero, flush to zero, denormals are zero
++        }
+         try
+         {
+             m_eeScheduler->reset(m_memory.getRDRAM(), m_cpuContext);
+@@ -2543,29 +3157,446 @@ void PS2Runtime::run()
          uint32_t presentHeight = DEFAULT_DISPLAY_HEIGHT;
          UploadFrame(frameTex, this, presentWidth, presentHeight);
  
@@ -6672,18 +6984,7 @@ index e60e0ba..184446d 100644
 -        const float dstWidth = srcWidth * scale;
 -        const float dstHeight = srcHeight * scale;
 -        const Rectangle srcRect{0.0f, 0.0f, srcWidth, srcHeight};
-+        static const float s_displayAspect = []
-+        {
-+            const char *v = std::getenv("PS2X_ASPECT");
-+            if (!v || !*v)
-+                return 4.0f / 3.0f;
-+            const std::string a(v);
-+            if (a == "native")
-+                return 0.0f;
-+            if (a == "16:9")
-+                return 16.0f / 9.0f;
-+            return 4.0f / 3.0f;
-+        }();
++        static const float s_displayAspect = ps2x_aspect::parse(std::getenv("PS2X_ASPECT")); // ultrawide_patch.py
 +        // A 512-line display area (the game's movie mode) is overscan on an NTSC set: the picture is the top
 +        // 448 lines, and what lies below is other video memory. The GPU renderer cuts it the same way.
 +        const float srcHeightVisible = (s_displayAspect > 0.0f && srcHeight > 480.0f) ? 448.0f : srcHeight;
@@ -7081,7 +7382,7 @@ index e60e0ba..184446d 100644
          {
              RUNTIME_LOG("[run] window close requested, breaking out of loop");
              requestStop();
-@@ -2584,8 +3619,1759 @@ void PS2Runtime::run()
+@@ -2584,8 +3615,1775 @@ void PS2Runtime::run()
          m_debugUiShutdownCallback(*this, m_debugUiUserData);
          m_debugUiInitialized = false;
      }
@@ -7171,13 +7472,12 @@ index e60e0ba..184446d 100644
 +extern std::atomic<float> g_ps2xTraining[8]; // Pad.cpp: player 1 health, maximum, cap, momentum, then player 2's
 +extern std::atomic<int> g_ps2xFight[10];     // Pad.cpp: player 1 fighter, player 2 fighter, match type (2 Story), player 1 Blazin' state, P1 / P2 pinning (8), fighters in the match, player 3 and 4 fighters (-1 none), player 2 is player 1's partner
 +extern std::atomic<float> g_ps2xOthers[6];   // Pad.cpp: player 3 health, maximum and cap, then player 4's
++void ps2xSlowTick(double t, bool inFight, bool fighting, bool hud, double fightSeconds, const int fight[3], int width, int height); // ps2_slowdown.cpp
 +extern std::atomic<bool> g_ps2xInFight;      // gs_gpu_renderer.cpp: the fight HUD is on screen (told apart in 16:9)
 +void ps2xRumbleSet(uint8_t small, uint8_t large, const char *controllerName, double now);
 +
 +namespace
 +{
-+    const char *kPs2xMenuAspectNames[] = {"4:3", "16:9 widescreen", "Native pixels"};
-+    const char *kPs2xMenuAspectEnv[] = {"4:3", "16:9", "native"};
 +    const char *kPs2xMenuSharpNames[] = {"Off", "Light", "Medium", "Strong", "Max"};
 +    const char *kPs2xMenuSharpEnv[] = {"0", "1 16", "1 24", "2 24", "2 0"};
 +    const char *kPs2xMenuPromptNames[] = {"PlayStation", "Xbox", "Switch"};
@@ -7461,10 +7761,7 @@ index e60e0ba..184446d 100644
 +        m.gpu = r != nullptr && std::string(r) == "gpu";
 +        if (const char *v = std::getenv("PS2X_GPU_SCALE"))
 +            m.now.scale = std::max(1, std::min(12, std::atoi(v)));
-+        const char *a = std::getenv("PS2X_ASPECT");
-+        m.now.aspect = 0;
-+        if (a != nullptr && std::string(a) == "16:9") m.now.aspect = 1;
-+        if (a != nullptr && std::string(a) == "native") m.now.aspect = 2;
++        m.now.aspect = ps2x_aspect::fromEnv(std::getenv("PS2X_ASPECT"));
 +        m.sharp = 3;
 +        if (const char *v = std::getenv("PS2X_GPU_TEXSHARP"))
 +            for (int i = 0; i < 5; ++i)
@@ -7560,8 +7857,9 @@ index e60e0ba..184446d 100644
 +    {
 +        const Ps2xMenuState &m = g_ps2xMenu;
 +        setenv("PS2X_GPU_SCALE", std::to_string(m.now.scale).c_str(), 1);
-+        setenv("PS2X_ASPECT", kPs2xMenuAspectEnv[m.now.aspect], 1);
-+        if (m.now.aspect == 1) setenv("PS2X_WIDESCREEN", "1", 1); else unsetenv("PS2X_WIDESCREEN");
++        const int screen = GetCurrentMonitor();
++        setenv("PS2X_ASPECT", ps2x_aspect::env(m.now.aspect, GetMonitorWidth(screen), GetMonitorHeight(screen)).c_str(), 1);
++        if (ps2x_aspect::wide(m.now.aspect)) setenv("PS2X_WIDESCREEN", "1", 1); else unsetenv("PS2X_WIDESCREEN");
 +        setenv("PS2X_GPU_TEXSHARP", kPs2xMenuSharpEnv[m.sharp], 1);
 +        if (m.now.texhd) unsetenv("PS2X_TEX_HD"); else setenv("PS2X_TEX_HD", "0", 1);
 +        if (m.now.moviehd) unsetenv("PS2X_MOVIE_HD"); else setenv("PS2X_MOVIE_HD", "0", 1);
@@ -7953,6 +8251,16 @@ index e60e0ba..184446d 100644
 +        if (a.hero < 0)
 +            return;
 +        const int h = a.hero;
++        if (p1 >= 0 && p1 <= 11 && (p2 == 18 || p2 == 19))
++        {
++            // everyone's Story opens with Peewee (the team tournament, where he returns, is Manny's): a new run, so forget what
++            // happened to the girlfriend in a run that was dropped
++            a.gf[h] = 54;
++            a.loyal[h] = true;
++            a.defended[h] = 0;
++            ps2xAchSave();
++            return;
++        }
 +        if (girl(p1) && girl(p2))
 +        {
 +            const bool asGirlfriend = p1 == a.gf[h];
@@ -8221,6 +8529,15 @@ index e60e0ba..184446d 100644
 +    }
 +    ps2xAchUpdate(t, m.open || m.focusPaused);
 +    {
++        // slowdown notes (tools/perf/ps2x_slowdown.cpp): from the first hit until somebody has won
++        const Ps2xAchState &a = g_ps2xAch;
++        const int fight[3] = {g_ps2xFight[2].load(std::memory_order_relaxed), g_ps2xFight[6].load(std::memory_order_relaxed),
++                              g_ps2xFight[3].load(std::memory_order_relaxed)};
++        const bool on = a.inFight && g_ps2xFight[4].load(std::memory_order_relaxed) == 0;
++        ps2xSlowTick(t, on, on && a.hit && a.outAt < 0.0 && !m.open && !m.focusPaused, a.outOfFight == 0.0, a.fightSecs, fight,
++                     GetRenderWidth(), GetRenderHeight());
++    }
++    {
 +        // PS2X_HIDE_CURSOR (on unless "0"): no mouse pointer over the game in full screen; moving the mouse shows
 +        // it again for 2 s
 +        static const bool s_hide = !ps2xMenuEnvOff("PS2X_HIDE_CURSOR");
@@ -8441,7 +8758,7 @@ index e60e0ba..184446d 100644
 +                    m.now.scale = kPs2xMenuScales[(at + change + 9) % 9];
 +                }
 +                break;
-+            case MiAspect: m.now.aspect = (m.now.aspect + change + 3) % 3; break;
++            case MiAspect: m.now.aspect = ps2x_aspect::step(m.now.aspect, change); break;
 +            case MiHdTex: if (m.gpu) m.now.texhd ^= 1; break;
 +            case MiHdMovies: m.now.moviehd ^= 1; break;
 +            case MiSmooth: m.now.movie60 ^= 1; break;
@@ -8776,7 +9093,7 @@ index e60e0ba..184446d 100644
 +            star = m.now.scale != m.started.scale;
 +            std::snprintf(value, sizeof(value), "%s", m.gpu ? ps2xMenuScaleName(m.now.scale) : "PS2 original  (software)");
 +            break;
-+        case MiAspect: label = "ASPECT"; star = m.now.aspect != m.started.aspect; std::snprintf(value, sizeof(value), "%s", kPs2xMenuAspectNames[m.now.aspect]); break;
++        case MiAspect: label = "ASPECT"; star = m.now.aspect != m.started.aspect; std::snprintf(value, sizeof(value), "%s", ps2x_aspect::kShapes[m.now.aspect].name); break;
 +        case MiHdTex: label = "HI-RES IMAGES"; star = m.now.texhd != m.started.texhd; std::snprintf(value, sizeof(value), "%s", !m.gpu ? "GPU only" : (m.now.texhd ? "On" : "Off")); break;
 +        case MiHdMovies: label = "HI-RES MOVIES"; star = m.now.moviehd != m.started.moviehd; std::snprintf(value, sizeof(value), "%s", m.now.moviehd ? "On" : "Off (original)"); break;
 +        case MiSmooth: label = "60 FPS MOVIES"; star = m.now.movie60 != m.started.movie60; std::snprintf(value, sizeof(value), "%s", m.now.movie60 ? "On" : "Off (30 fps)"); break;
@@ -8841,6 +9158,607 @@ index e60e0ba..184446d 100644
 +    ps2xMenuText(help2, (sw - ps2xMenuTextWidth(help2, 20.0f * u)) * 0.5f, fy + 34.0f * u, 20.0f * u, Color{230, 220, 190, 220});
 +}
 +// <<< in-game settings menu
+diff --git a/ps2xRuntime/src/lib/ps2_slowdown.cpp b/ps2xRuntime/src/lib/ps2_slowdown.cpp
+new file mode 100644
+index 0000000..deaf47f
+--- /dev/null
++++ b/ps2xRuntime/src/lib/ps2_slowdown.cpp
+@@ -0,0 +1,595 @@
++// Slowdown notes (slowdowns.log): when a fight drops frames, the game writes down the stage, the time, how many
++// pictures it made and what it was waiting for, so a slowdown nobody can reproduce still leaves a trace.
++// PS2X_SLOWDOWN_LOG=0 switches it off. Copied into the runtime as src/lib/ps2_slowdown.cpp.
++//
++// Two places feed it: the GS thread reports every picture (ps2xSlowPicture), and the window's loop calls ps2xSlowTick
++// once a frame, which looks at each second of a fight. Everything slow (the file, the driver's own readings) happens
++// on a thread of its own, and the graphics card is only asked when there is something to write down.
++
++#include <algorithm>
++#include <atomic>
++#include <chrono>
++#include <condition_variable>
++#include <cstdarg>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <ctime>
++#include <deque>
++#include <filesystem>
++#include <fstream>
++#include <mutex>
++#include <sstream>
++#include <string>
++#include <thread>
++#include <vector>
++
++#if defined(_WIN32)
++#define WIN32_LEAN_AND_MEAN
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include <windows.h>
++#else
++#include <dlfcn.h>
++#include <unistd.h>
++#endif
++
++extern std::atomic<uint64_t> g_ps2xGsWaitNanos; // gs_cpu_backend.cpp: the game's thread waiting for the GS thread
++extern std::atomic<uint64_t> g_ps2xVu1Nanos;    // ps2_runtime.cpp: geometry (VU1) work on the game's thread
++std::atomic<uint64_t> g_ps2xCardWaitNanos{0};   // gs_gpu_renderer.cpp: the GS thread waiting for the graphics card
++std::atomic<uint64_t> g_ps2xImageLoadNanos{0};  // gs_gpu_renderer.cpp: the GS thread reading hi-res pictures from the disk
++std::atomic<int> g_ps2xStage{-1};               // Pad.cpp: the stage of the fight
++
++namespace
++{
++    // of 60: this many or fewer new pictures in a second is a slowdown (PS2X_SLOWDOWN_BELOW, for tests on slow computers)
++    const int kSlowPictures = [] { const char *v = std::getenv("PS2X_SLOWDOWN_BELOW"); return v && v[0] != '\0' ? std::atoi(v) : 54; }();
++    constexpr double kLongGapMs = 100.0;     // or one picture that stays this long
++    constexpr int kLinesPerFight = 40;       // slow seconds written down per fight
++    constexpr uintmax_t kMaxFile = 200 * 1024; // the older half goes when the file gets bigger than this
++    const char *const kFile = "slowdowns.log";
++
++    std::atomic<uint32_t> g_vsyncs{0};    // pictures the GS thread was asked to show (60 a second at full speed)
++    std::atomic<uint32_t> g_pictures{0};  // those that were new
++    std::atomic<uint32_t> g_longestGapUs{0};
++
++    struct Second
++    {
++        bool fightOver = false; // no numbers, just the end of the fight
++        bool slow = false;
++        bool hud = true; // the health bars were on screen
++        std::time_t when = 0;
++        int stage = -1, matchType = 0, fighters = 2, blazin = 0, intoFight = 0;
++        int width = 0, height = 0;
++        int pictures = 0, vsyncs = 0, windowFrames = 0;                  // per second
++        double gapMs = 0.0, windowGapMs = 0.0;                           // the longest of each
++        double cardWaitMs = 0.0, rendererWaitMs = 0.0, geometryMs = 0.0, imageLoadMs = 0.0; // per second
++        std::string machine;                                            // the card and the processor (the writer fills it in)
++    };
++
++    // ---- the processor: how busy the whole computer is, and how much of that is the game -----------------------
++    struct CpuTimes
++    {
++        double busy = 0.0, total = 0.0, own = 0.0; // seconds, summed over all cores
++        bool ok = false;
++    };
++
++    CpuTimes readCpu()
++    {
++        CpuTimes c;
++#if defined(_WIN32)
++        FILETIME idle, kernel, user, made, ended, ownKernel, ownUser;
++        const auto secs = [](const FILETIME &f)
++        { return static_cast<double>((static_cast<uint64_t>(f.dwHighDateTime) << 32) | f.dwLowDateTime) / 1e7; };
++        if (GetSystemTimes(&idle, &kernel, &user) && GetProcessTimes(GetCurrentProcess(), &made, &ended, &ownKernel, &ownUser))
++        {
++            c.total = secs(kernel) + secs(user); // the kernel time includes the idle time
++            c.busy = c.total - secs(idle);
++            c.own = secs(ownKernel) + secs(ownUser);
++            c.ok = true;
++        }
++#else
++        const double tick = static_cast<double>(sysconf(_SC_CLK_TCK));
++        std::ifstream all("/proc/stat"), own("/proc/self/stat");
++        std::string word, text((std::istreambuf_iterator<char>(own)), std::istreambuf_iterator<char>());
++        all >> word;
++        double v[8] = {}; // user, nice, system, idle, iowait, irq, softirq, steal
++        for (double &x : v)
++            all >> x;
++        const size_t close = text.rfind(')');
++        if (all && close != std::string::npos && close + 2 < text.size())
++        {
++            for (double x : v)
++                c.total += x / tick;
++            c.busy = c.total - (v[3] + v[4]) / tick;
++            std::istringstream rest(text.substr(close + 2));
++            for (int i = 3; i <= 15 && rest >> word; ++i)
++                if (i >= 14)
++                    c.own += std::strtod(word.c_str(), nullptr) / tick;
++            c.ok = true;
++        }
++#endif
++        return c;
++    }
++
++    // ---- the graphics card, as its driver reports it: NVIDIA's management library, or Linux's file for AMD ------
++    class Card
++    {
++    public:
++        // "" when the driver says nothing
++        std::string read()
++        {
++            if (!m_tried)
++            {
++                m_tried = true;
++                open();
++            }
++            return m_devices.empty() ? readSysfs() : readNvidia();
++        }
++
++    private:
++        using Device = void *;
++        struct Rates
++        {
++            unsigned gpu = 0, memory = 0;
++        };
++        struct ProcessSample
++        {
++            unsigned pid;
++            unsigned long long time;
++            unsigned gpu, memory, encoder, decoder;
++        };
++
++        void *symbol(const char *name)
++        {
++#if defined(_WIN32)
++            return reinterpret_cast<void *>(GetProcAddress(static_cast<HMODULE>(m_library), name));
++#else
++            return dlsym(m_library, name);
++#endif
++        }
++
++        void open()
++        {
++#if defined(_WIN32)
++            m_library = LoadLibraryExA("nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
++#else
++            m_library = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL);
++#endif
++            if (!m_library)
++                return;
++            const auto init = reinterpret_cast<int (*)()>(symbol("nvmlInit_v2"));
++            const auto count = reinterpret_cast<int (*)(unsigned *)>(symbol("nvmlDeviceGetCount_v2"));
++            const auto handle = reinterpret_cast<int (*)(unsigned, Device *)>(symbol("nvmlDeviceGetHandleByIndex_v2"));
++            m_rates = reinterpret_cast<int (*)(Device, Rates *)>(symbol("nvmlDeviceGetUtilizationRates"));
++            m_decoder = reinterpret_cast<int (*)(Device, unsigned *, unsigned *)>(symbol("nvmlDeviceGetDecoderUtilization"));
++            m_encoder = reinterpret_cast<int (*)(Device, unsigned *, unsigned *)>(symbol("nvmlDeviceGetEncoderUtilization"));
++            m_clock = reinterpret_cast<int (*)(Device, int, unsigned *)>(symbol("nvmlDeviceGetClockInfo"));
++            m_heat = reinterpret_cast<int (*)(Device, int, unsigned *)>(symbol("nvmlDeviceGetTemperature"));
++            m_limits = reinterpret_cast<int (*)(Device, unsigned long long *)>(symbol("nvmlDeviceGetCurrentClocksThrottleReasons"));
++            m_processes = reinterpret_cast<int (*)(Device, ProcessSample *, unsigned *, unsigned long long)>(symbol("nvmlDeviceGetProcessUtilization"));
++            unsigned n = 0;
++            if (!init || !count || !handle || !m_rates || init() != 0 || count(&n) != 0)
++                return;
++            for (unsigned i = 0; i < n; ++i)
++            {
++                Device d = nullptr;
++                if (handle(i, &d) == 0)
++                    m_devices.push_back(d);
++            }
++        }
++
++        std::string readNvidia()
++        {
++            // with several cards, the busiest one
++            Device card = nullptr;
++            Rates best;
++            for (Device d : m_devices)
++            {
++                Rates r;
++                if (m_rates(d, &r) == 0 && (!card || r.gpu > best.gpu))
++                {
++                    card = d;
++                    best = r;
++                }
++            }
++            if (!card)
++                return {};
++            std::string s = "graphics card " + std::to_string(best.gpu) + "% busy";
++            unsigned v = 0, period = 0;
++            if (m_processes)
++            {
++                // how much of that is other programs (their names are not written down)
++                ProcessSample samples[128];
++                unsigned n = 128;
++                const unsigned long long since = static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::microseconds>(
++                                                     std::chrono::system_clock::now().time_since_epoch()).count()) - 1500000ull;
++                if (m_processes(card, samples, &n, since) == 0)
++                {
++#if defined(_WIN32)
++                    const unsigned self = GetCurrentProcessId();
++#else
++                    const unsigned self = static_cast<unsigned>(getpid());
++#endif
++                    unsigned own = 0, others = 0;
++                    bool seen = false;
++                    for (unsigned i = 0; i < std::min(n, 128u); ++i)
++                    {
++                        if (samples[i].gpu > 100u)
++                            continue;
++                        if (samples[i].pid == self)
++                        {
++                            own = std::max(own, samples[i].gpu);
++                            seen = true;
++                        }
++                        else
++                            others += samples[i].gpu;
++                    }
++                    if (seen)
++                        s += " (the game " + std::to_string(own) + "%, other programs " + std::to_string(others) + "%)";
++                }
++            }
++            if (m_clock && m_clock(card, 0, &v) == 0)
++                s += ", " + std::to_string(v) + " MHz";
++            if (m_heat && m_heat(card, 0, &v) == 0)
++                s += ", " + std::to_string(v) + " C";
++            unsigned long long limits = 0;
++            if (m_limits && m_limits(card, &limits) == 0)
++            {
++                if (limits & (0x20ull | 0x40ull))
++                    s += ", slowed down by heat";
++                if (limits & (0x04ull | 0x80ull))
++                    s += ", at its power limit";
++            }
++            if (m_decoder && m_decoder(card, &v, &period) == 0)
++                s += ", playing video " + std::to_string(v) + "%";
++            if (m_encoder && m_encoder(card, &v, &period) == 0)
++                s += ", recording video " + std::to_string(v) + "%";
++            return s;
++        }
++
++        static std::string readSysfs()
++        {
++            int best = -1;
++#if defined(__linux__)
++            for (int i = 0; i < 8; ++i)
++            {
++                std::ifstream f("/sys/class/drm/card" + std::to_string(i) + "/device/gpu_busy_percent");
++                int v = -1;
++                if (f >> v)
++                    best = std::max(best, v);
++            }
++#endif
++            return best < 0 ? std::string() : "graphics card " + std::to_string(best) + "% busy";
++        }
++
++        bool m_tried = false;
++        void *m_library = nullptr;
++        std::vector<Device> m_devices;
++        int (*m_rates)(Device, Rates *) = nullptr;
++        int (*m_decoder)(Device, unsigned *, unsigned *) = nullptr;
++        int (*m_encoder)(Device, unsigned *, unsigned *) = nullptr;
++        int (*m_clock)(Device, int, unsigned *) = nullptr;
++        int (*m_heat)(Device, int, unsigned *) = nullptr;
++        int (*m_limits)(Device, unsigned long long *) = nullptr;
++        int (*m_processes)(Device, ProcessSample *, unsigned *, unsigned long long) = nullptr;
++    };
++
++    // ---- the thread that writes ---------------------------------------------------------------------------------
++    std::string format(const char *fmt, ...)
++#if defined(__GNUC__)
++        __attribute__((format(printf, 1, 2)))
++#endif
++        ;
++    std::string format(const char *fmt, ...)
++    {
++        char buf[512];
++        va_list args;
++        va_start(args, fmt);
++        std::vsnprintf(buf, sizeof(buf), fmt, args);
++        va_end(args);
++        return buf;
++    }
++
++    std::string stageName(int stage)
++    {
++        // the game's own numbers, read at each stage of the stage select
++        static const char *const kNames[] = {"The Bounty Club", "The Junkyard", "The Warehouse", "Grimeyville", "The Dragon House", "Da Bridge",
++                                             "Club Luda", "The Face Club", "The Face Club After Hours", "Sanctuary", "Def Jam", "Def Jam Vendetta"};
++        if (stage >= 0 && stage < static_cast<int>(sizeof(kNames) / sizeof(kNames[0])))
++            return kNames[stage];
++        return "stage " + std::to_string(stage);
++    }
++
++    const char *env(const char *name, const char *otherwise)
++    {
++        const char *v = std::getenv(name);
++        return v && v[0] != '\0' ? v : otherwise;
++    }
++
++    class Writer
++    {
++    public:
++        void add(const Second &s)
++        {
++            {
++                std::lock_guard<std::mutex> lock(m_mutex);
++                if (m_queue.size() >= 120u)
++                    return; // the disk is stuck: lose notes, not memory
++                m_queue.push_back(s);
++                if (!m_started)
++                {
++                    m_started = true;
++                    std::thread([this] { run(); }).detach();
++                }
++            }
++            m_wake.notify_one();
++        }
++
++    private:
++        void run()
++        {
++            shorten();
++            for (;;)
++            {
++                Second s;
++                {
++                    std::unique_lock<std::mutex> lock(m_mutex);
++                    m_wake.wait(lock, [this] { return !m_queue.empty(); });
++                    s = m_queue.front();
++                    m_queue.pop_front();
++                }
++                note(s);
++            }
++        }
++
++        static void shorten()
++        {
++            std::error_code ec;
++            const uintmax_t size = std::filesystem::file_size(kFile, ec);
++            if (ec || size <= kMaxFile)
++                return;
++            std::ifstream in(kFile, std::ios::binary);
++            in.seekg(static_cast<std::streamoff>(size - kMaxFile / 2));
++            std::string rest((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
++            in.close();
++            const size_t next = rest.find("\n\n"); // notes are separated by an empty line
++            std::ofstream(kFile, std::ios::binary | std::ios::trunc) << (next == std::string::npos ? std::string() : rest.substr(next + 2));
++        }
++
++        // "processor 31% busy (the game 12%)", over the time since the last call
++        std::string processor()
++        {
++            const CpuTimes now = readCpu();
++            std::string s;
++            if (now.ok && m_cpu.ok && now.total > m_cpu.total)
++            {
++                const double span = now.total - m_cpu.total;
++                s = format("processor %.0f%% busy (the game %.0f%%)", 100.0 * (now.busy - m_cpu.busy) / span, 100.0 * (now.own - m_cpu.own) / span);
++            }
++            m_cpu = now;
++            return s;
++        }
++
++        static std::string cause(const Second &s, const Second &normal)
++        {
++            // each compared with this fight's good seconds: some waiting and work is part of every frame (geometry takes
++            // about 0.3 s of every second at full speed)
++            const double card = s.cardWaitMs - normal.cardWaitMs, drawing = s.rendererWaitMs - normal.rendererWaitMs;
++            const double geometry = s.geometryMs - (normal.geometryMs > 0.0 ? normal.geometryMs : 400.0);
++            if (s.imageLoadMs >= 30.0 && s.imageLoadMs >= 0.5 * std::max({card, drawing, geometry})) // the drawing thread reads them
++                return format("a hi-res picture was read from the disk (%.0f ms)", s.imageLoadMs);
++            if (card >= 50.0 && card >= geometry)
++                return format("the graphics card was behind (the game waited %.0f ms for it)", s.cardWaitMs);
++            if (drawing >= 50.0 && drawing >= geometry)
++                return format("the game's drawing thread was behind (waited %.0f ms for it)", s.rendererWaitMs);
++            if (geometry >= 50.0)
++                return format("the processor was behind with the game's geometry (%.0f ms of work)", s.geometryMs);
++            if (s.pictures <= kSlowPictures || s.gapMs >= kLongGapMs)
++                return s.vsyncs < 57 ? "the game's main thread was behind (processor)" : "the game itself skipped pictures";
++            return "the pictures were ready, but the window showed them late";
++        }
++
++        void note(Second s)
++        {
++            if (s.fightOver)
++            {
++                m_held.clear();
++                m_lines = 0;
++                m_normalSeconds = 0;
++                m_normal = Second{};
++                m_cpu = CpuTimes{};
++                return;
++            }
++            // the driver is asked at a slow second, and once a fight at a good one to compare with
++            s.machine = processor();
++            if (s.slow ? m_lines < kLinesPerFight : m_normalSeconds == 0)
++                s.machine = join(m_card.read(), s.machine);
++            // Seconds wait for two more of the same fight: the game also stops while it leaves one (a win, a quit), a
++            // moment before it says so, and that is no slowdown. Close-ups without the health bars wait for those too.
++            m_held.push_back(s);
++            if (m_held.size() > 60u)
++                m_held.pop_front();
++            while (s.hud && m_held.size() > 2u)
++            {
++                write(m_held.front());
++                m_held.pop_front();
++            }
++        }
++
++        void write(const Second &s)
++        {
++            if (!s.slow)
++            {
++                const double k = 1.0 / ++m_normalSeconds;
++                m_normal.cardWaitMs += (s.cardWaitMs - m_normal.cardWaitMs) * k;
++                m_normal.rendererWaitMs += (s.rendererWaitMs - m_normal.rendererWaitMs) * k;
++                m_normal.geometryMs += (s.geometryMs - m_normal.geometryMs) * k;
++                if (m_normalSeconds == 1)
++                    m_normal.machine = s.machine;
++                return;
++            }
++            if (m_lines >= kLinesPerFight)
++                return;
++            FILE *f = std::fopen(kFile, "a");
++            if (!f)
++                return;
++            char date[32], clock[16];
++            const std::tm *tm = std::localtime(&s.when);
++            std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", tm);
++            std::strftime(clock, sizeof(clock), "%H:%M:%S", tm);
++            if (m_lines == 0)
++            {
++                std::fprintf(f, "%s%s  %s, %s, %d fighters, %d s into the fight\n", needsGap() ? "\n" : "", date, stageName(s.stage).c_str(),
++                             s.matchType == 2 ? "Story" : "Battle", s.fighters, s.intoFight);
++                std::fprintf(f, "  settings: resolution %sx, sharpening %s, HD pictures %s, window %d x %d\n", env("PS2X_GPU_SCALE", "?"),
++                             env("PS2X_GPU_TEXSHARP", "off"), std::strcmp(env("PS2X_TEX_HD", "1"), "0") == 0 ? "off" : "on", s.width, s.height);
++                if (m_normalSeconds > 0)
++                    std::fprintf(f, "  before it: %d good seconds, waits per second: card %.0f ms, drawing %.0f ms, geometry work %.0f ms%s%s\n",
++                                 m_normalSeconds, m_normal.cardWaitMs, m_normal.rendererWaitMs, m_normal.geometryMs,
++                                 m_normal.machine.empty() ? "" : "; ", m_normal.machine.c_str());
++            }
++            std::fprintf(f, "  %s  %d of 60 pictures, longest wait for one %.0f ms: %s\n", clock, s.pictures, s.gapMs, cause(s, m_normal).c_str());
++            std::fprintf(f, "            waits: card %.0f ms, drawing %.0f ms, geometry work %.0f ms, reading pictures %.0f ms; vsyncs %d, window %d (longest %.0f ms)%s\n",
++                         s.cardWaitMs, s.rendererWaitMs, s.geometryMs, s.imageLoadMs, s.vsyncs, s.windowFrames, s.windowGapMs, s.blazin == 2 ? "; Blazin' on" : "");
++            if (!s.machine.empty())
++                std::fprintf(f, "            %s\n", s.machine.c_str());
++            if (++m_lines == kLinesPerFight)
++                std::fprintf(f, "  (no more notes for this fight)\n");
++            std::fclose(f);
++        }
++
++        static bool needsGap()
++        {
++            std::error_code ec;
++            return std::filesystem::file_size(kFile, ec) > 0 && !ec;
++        }
++
++        static std::string join(const std::string &a, const std::string &b)
++        {
++            return a.empty() || b.empty() ? a + b : a + "; " + b;
++        }
++
++        std::mutex m_mutex;
++        std::condition_variable m_wake;
++        std::deque<Second> m_queue;
++        bool m_started = false;
++        // the writing thread's own
++        Card m_card;
++        CpuTimes m_cpu;
++        Second m_normal; // the average of this fight's good seconds
++        int m_normalSeconds = 0;
++        std::deque<Second> m_held;
++        int m_lines = 0;
++    };
++
++    Writer &writer()
++    {
++        static Writer *w = new Writer; // never destroyed: its thread may still be in it when the game closes
++        return *w;
++    }
++}
++
++// GS thread, for every vsync that is shown; `fresh` when the game has finished a new picture since the last one
++void ps2xSlowPicture(bool fresh)
++{
++    static auto s_last = std::chrono::steady_clock::now();
++    g_vsyncs.fetch_add(1u, std::memory_order_relaxed);
++    if (!fresh)
++        return;
++    const auto now = std::chrono::steady_clock::now();
++    const uint32_t us = static_cast<uint32_t>(std::min<int64_t>(std::chrono::duration_cast<std::chrono::microseconds>(now - s_last).count(), 60000000));
++    s_last = now;
++    g_pictures.fetch_add(1u, std::memory_order_relaxed);
++    uint32_t seen = g_longestGapUs.load(std::memory_order_relaxed);
++    while (us > seen && !g_longestGapUs.compare_exchange_weak(seen, us, std::memory_order_relaxed))
++    {
++    }
++}
++
++// The window's loop, once a frame. `fighting`: the fight is on (after the first hit, before the result) and nothing is
++// paused; `inFight`: still the same fight, though maybe paused; `hud`: the health bars are on screen. fight[]: match type, fighters, player 1's Blazin' state.
++void ps2xSlowTick(double t, bool inFight, bool fighting, bool hud, double fightSeconds, const int fight[3], int width, int height)
++{
++    static const bool s_on = std::strcmp(env("PS2X_SLOWDOWN_LOG", "1"), "0") != 0;
++    if (!s_on)
++        return;
++    struct Counters
++    {
++        uint32_t vsyncs, pictures;
++        uint64_t card, renderer, geometry, images;
++    };
++    const auto read = []
++    {
++        return Counters{g_vsyncs.load(std::memory_order_relaxed), g_pictures.load(std::memory_order_relaxed),
++                        g_ps2xCardWaitNanos.load(std::memory_order_relaxed), g_ps2xGsWaitNanos.load(std::memory_order_relaxed),
++                        g_ps2xVu1Nanos.load(std::memory_order_relaxed), g_ps2xImageLoadNanos.load(std::memory_order_relaxed)};
++    };
++    static double s_since = -1.0, s_last = -1.0, s_quietUntil = 0.0, s_windowGap = 0.0;
++    static int s_frames = 0;
++    static bool s_open = false; // the writer has had seconds of this fight
++    static Counters s_from{};
++    if (!inFight && s_open)
++    {
++        s_open = false;
++        Second over;
++        over.fightOver = true;
++        writer().add(over);
++    }
++    if (!fighting)
++    {
++        s_since = -1.0;
++        s_quietUntil = t + 2.0; // coming back from a pause or the settings is not a slowdown
++        return;
++    }
++    if (t < s_quietUntil)
++        return;
++    if (s_since < 0.0)
++    {
++        s_since = s_last = t;
++        s_frames = 0;
++        s_windowGap = 0.0;
++        s_from = read();
++        g_longestGapUs.store(0u, std::memory_order_relaxed);
++        return;
++    }
++    ++s_frames;
++    s_windowGap = std::max(s_windowGap, t - s_last);
++    s_last = t;
++    const double span = t - s_since;
++    if (span < 1.0)
++        return;
++    const Counters now = read();
++    const auto rate = [span](double n) { return static_cast<int>(n / span + 0.5); };
++    const auto ms = [span](uint64_t ns) { return static_cast<double>(ns) / 1e6 / span; };
++    Second s;
++    s.when = std::time(nullptr);
++    s.stage = g_ps2xStage.load(std::memory_order_relaxed);
++    s.matchType = fight[0];
++    s.fighters = fight[1];
++    s.blazin = fight[2];
++    s.intoFight = static_cast<int>(fightSeconds);
++    s.width = width;
++    s.height = height;
++    s.hud = hud;
++    s.vsyncs = rate(now.vsyncs - s_from.vsyncs);
++    s.pictures = rate(now.pictures - s_from.pictures);
++    s.windowFrames = rate(s_frames);
++    s.windowGapMs = s_windowGap * 1000.0;
++    s.gapMs = g_longestGapUs.exchange(0u, std::memory_order_relaxed) / 1000.0;
++    s.cardWaitMs = ms(now.card - s_from.card);
++    s.rendererWaitMs = ms(now.renderer - s_from.renderer);
++    s.geometryMs = std::max(0.0, ms(now.geometry - s_from.geometry) - s.rendererWaitMs); // most of the waiting is inside it
++    s.imageLoadMs = ms(now.images - s_from.images);
++    s.slow = s.pictures <= kSlowPictures || s.gapMs >= kLongGapMs || s.windowFrames <= kSlowPictures || s.windowGapMs >= kLongGapMs;
++    s_since = t;
++    s_frames = 0;
++    s_windowGap = 0.0;
++    s_from = now;
++    if (now.vsyncs == 0u)
++        return; // the software renderer, which does not report its pictures
++    s_open = true;
++    writer().add(s);
++}
 diff --git a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp b/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
 index f872edd..e1b4a59 100644
 --- a/ps2xRuntime/src/lib/ps2_vif1_interpreter.cpp
@@ -9825,10 +10743,17 @@ index 94be789..91f9ba7 100644
          m_state.branchTarget = target;
          m_state.branchDelay = 1;
 diff --git a/ps2xRuntime/src/main.cpp b/ps2xRuntime/src/main.cpp
-index 563bcbd..bb0e9bd 100644
+index 563bcbd..465cd27 100644
 --- a/ps2xRuntime/src/main.cpp
 +++ b/ps2xRuntime/src/main.cpp
-@@ -164,8 +164,26 @@ namespace
+@@ -1,5 +1,6 @@
+ #include "ps2_runtime.h"
+ #include "games_database.h"
++#include "runtime/gs/gs_gpu_renderer.h"
+ #if defined(PS2X_ENABLE_DEBUG_UI) && !defined(PLATFORM_VITA)
+ #include "ps2_debug_panel.h"
+ #endif
+@@ -164,12 +165,32 @@ namespace
      }
  }
  
@@ -9855,7 +10780,13 @@ index 563bcbd..bb0e9bd 100644
  #if defined(__ANDROID__)
      redirectStdioToLogcat();
  #endif
-@@ -193,6 +211,9 @@ int main(int argc, char *argv[])
+     setupTerminateLogger();
++    if (const int probe = ps2xGpuPickDriver(argc, argv); probe >= 0) // amdzink_patch.py
++        return probe;
+ 
+     try
+     {
+@@ -193,6 +214,9 @@ int main(int argc, char *argv[])
              windowTitle += elfName;
          }
  

@@ -42,7 +42,7 @@ Windows, terminal installs and older systems are covered under [Install](#instal
 ## Features
 
 **Looks and runs**
-- Native 60 fps, drawn at up to 4K and beyond, in 16:9 widescreen or the original 4:3
+- Native 60 fps, drawn at up to 4K and beyond, in 16:9 widescreen, 21:9 and 32:9 ultrawide, or the original 4:3
 - Optional extras made on your own PC from your own disc: movies re-made at four times the detail and at 60 fps,
   and sharper text and textures
 - Steam Deck aware: handheld settings are picked automatically the first time
@@ -109,7 +109,8 @@ but the processor draws the picture, which was far too slow to play in our tests
 | Card | What to expect |
 |---|---|
 | NVIDIA GTX 950 or newer | Has the feature. Tested on an RTX 4090 only. The laptop GTX 950M and 960M are an older design without it |
-| AMD | **Probably too slow to play.** AMD's Linux driver (Mesa) does not offer the feature to OpenGL games, and we found no sign that its Windows driver does. This includes the Steam Deck. On Linux there is [something to try](TESTING.md#amd-cards-on-linux) |
+| AMD on Linux | **New in v0.2.9 and not tried on a real card yet:** the game switches to zink (OpenGL on Vulkan) by itself, which should give an RX Vega, RX 5000 or newer, a Ryzen with Vega or newer graphics, and the Steam Deck the fast renderer. Please [tell us how it goes](TESTING.md#amd-cards-on-linux). An RX 400 or 500 is probably too slow |
+| AMD on Windows | **Probably too slow to play.** We found no sign that AMD's Windows driver offers the feature to OpenGL games |
 | Intel | Recent Intel graphics have the feature, but the game is untested there, and built-in graphics may be too slow |
 
 To check yours, start the game once and open `run.log` in the game folder. The line "fragment shader interlock is
@@ -157,8 +158,9 @@ several hours of graphics-card time, so it is best left overnight. Each extra ca
 
 - **Windows:** only run under Proton so far. A fight holds 60 fps at "4K + smoother edges", but the sound falls
   behind during fights and probably crackles.
-- **Hardware:** only tested on an NVIDIA card. AMD cards, the Steam Deck included, probably can't use the fast renderer,
-  and Intel is untested. See [Graphics cards](#graphics-cards).
+- **Hardware:** only tested on an NVIDIA card. AMD cards on Linux, the Steam Deck included, get
+  the fast renderer in a new way that nobody has tried on a real card yet, AMD on Windows is probably too slow, and Intel
+  is untested. See [Graphics cards](#graphics-cards).
 - **Two to four players** is new and less tested than playing alone.
 
 ## Reporting a problem
