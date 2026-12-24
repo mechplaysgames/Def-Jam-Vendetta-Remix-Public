@@ -1,7 +1,8 @@
 // Launcher for the recompiled game: pick display options, then start ps2EntryRunner.
-// Original artwork only (drawn with shapes and a system font); no game assets are used.
+// Original artwork only (art/, made by art/src) and fonts under the Open Font License; no game assets are used.
 // Build: tools/launcher/build_launcher.sh (inside the ps2dev distrobox). Run on the host: ./DefJamLauncher
 #include "raylib.h"
+#include "arena.h"
 #include "../input/ps2x_controls.h"
 #include "ps2x_window_check.h"
 #include "ps2x_aspect.h"
@@ -14,6 +15,7 @@
 #include <ctime>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -59,7 +61,7 @@ extern "C" int glfwJoystickIsGamepad(int jid);
 extern "C" const char *glfwGetJoystickName(int jid);
 
 #ifndef DJV_VERSION
-#define DJV_VERSION "v0.2.9-test" // shown in the launcher's status bar; update for each release
+#define DJV_VERSION "v0.2.10-test" // shown in the launcher's status bar; update for each release
 #endif
 
 namespace
@@ -89,6 +91,7 @@ namespace
         int hidecursor = 1; // no mouse pointer over the game in full screen (PS2X_HIDE_CURSOR)
         int achtoasts = 1;  // achievement pop-ups in the game (PS2X_ACH_TOASTS)
         int recording = 0;  // recording mode: nothing extra on screen (PS2X_RECORDING)
+        int backdrop = 0;   // behind the launcher: 0 the arena, 1 the player's own cover picture
         int capture = 0;    // save the game's images to textures_dump/ on the next run only (PS2X_TEX_DUMP); not stored
     };
 
@@ -117,7 +120,6 @@ namespace
     const char *kSharpEnv[] = {"0", "1 16", "1 24", "2 24", "2 0"};
     const char *kPromptNames[] = {"PlayStation", "Xbox", "Switch"};
     const char *kPromptEnv[] = {"", "xbox", "switch"};
-    const char *kRendererNames[] = {"GPU (OpenGL 4.5)", "Software"};
     const char *kIso = "iso/Def Jam - Vendetta (USA).iso";
 #if defined(_WIN32)
     const char *kSubtitle = "RECOMPILED FOR WINDOWS";
@@ -745,6 +747,7 @@ namespace
                 else if (!std::strcmp(key, "hidecursor")) s.hidecursor = value;
                 else if (!std::strcmp(key, "achtoasts")) s.achtoasts = value;
                 else if (!std::strcmp(key, "recording")) s.recording = value;
+                else if (!std::strcmp(key, "backdrop")) s.backdrop = value;
             }
             std::fclose(f);
         }
@@ -775,6 +778,7 @@ namespace
         s.hidecursor = s.hidecursor ? 1 : 0;
         s.achtoasts = s.achtoasts ? 1 : 0;
         s.recording = s.recording ? 1 : 0;
+        s.backdrop = s.backdrop ? 1 : 0;
     }
 
     void save(const Settings &s)
@@ -786,7 +790,7 @@ namespace
             std::fprintf(f, "texhd=%d\nmoviehd=%d\nmovie60=%d\nsfxgauss=%d\nprompts=%d\nunlock=%d\n", s.texhd, s.moviehd, s.movie60, s.sfxgauss, s.prompts, s.unlock);
             std::fprintf(f, "vibration=%d\nmusicvol=%d\nsfxvol=%d\nfps=%d\nfocuspause=%d\nskipintro=%d\n", s.vibration, s.musicvol, s.sfxvol, s.fps, s.focuspause, s.skipintro);
             std::fprintf(f, "keyboardplayer=%d\n", s.keyboardplayer);
-            std::fprintf(f, "updatecheck=%d\nhidecursor=%d\nachtoasts=%d\nrecording=%d\n", s.updatecheck, s.hidecursor, s.achtoasts, s.recording);
+            std::fprintf(f, "updatecheck=%d\nhidecursor=%d\nachtoasts=%d\nrecording=%d\nbackdrop=%d\n", s.updatecheck, s.hidecursor, s.achtoasts, s.recording, s.backdrop);
             std::fclose(f);
         }
     }
@@ -1241,147 +1245,92 @@ namespace
         return writeZip(name, files) ? name : std::string();
     }
 
-    Font loadFont(int size, bool italic)
+    // ---- text ----
+    // Fonts shipped in tools/launcher/fonts (SIL Open Font License, licences beside them): Sedgwick Ave Display, a
+    // graffiti hand, for the title; Barlow Condensed for the menu and headings; Fira Sans for the rest. Without them a
+    // system font is used. Each size is made when it is first needed, at the pixels it covers, so text stays sharp.
+    const char *systemFont()
     {
-        static const char *kBold[] = {
-            "/usr/share/fonts/google-noto/NotoSans-Black.ttf",
-            "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
-            "/usr/share/fonts/open-sans/OpenSans-ExtraBold.ttf",
-            "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf",
-            "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf",
-            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-            "C:/Windows/Fonts/segoeuib.ttf",
-            "C:/Windows/Fonts/arialbd.ttf",
-            "C:/Windows/Fonts/tahomabd.ttf",
-            "C:/Windows/Fonts/verdanab.ttf",
-        };
-        static const char *kItalic[] = {
-            "/usr/share/fonts/google-noto/NotoSans-BlackItalic.ttf",
-            "/usr/share/fonts/open-sans/OpenSans-ExtraBoldItalic.ttf",
-            "/usr/share/fonts/liberation-sans/LiberationSans-BoldItalic.ttf",
-            "/usr/share/fonts/liberation-sans-fonts/LiberationSans-BoldItalic.ttf",
-            "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-BoldOblique.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans-BoldOblique.ttf",
-            "/usr/share/fonts/TTF/DejaVuSans-BoldOblique.ttf",
-            "C:/Windows/Fonts/segoeuiz.ttf",
-            "C:/Windows/Fonts/arialbi.ttf",
-            "C:/Windows/Fonts/verdanaz.ttf",
-        };
-        if (italic)
-            for (const char *path : kItalic)
-                if (FileExists(path))
-                {
-                    Font f = LoadFontEx(path, size, nullptr, 0);
-                    if (f.texture.id != 0)
-                    {
-                        SetTextureFilter(f.texture, TEXTURE_FILTER_BILINEAR);
-                        return f;
-                    }
-                }
-        for (const char *path : kBold)
+        for (const char *path : {"/usr/share/fonts/google-noto/NotoSans-Black.ttf", "/usr/share/fonts/open-sans/OpenSans-ExtraBold.ttf",
+                                 "/usr/share/fonts/liberation-sans/LiberationSans-Bold.ttf", "/usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf",
+                                 "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                                 "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf", "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf",
+                                 "C:/Windows/Fonts/tahomabd.ttf", "C:/Windows/Fonts/verdanab.ttf"})
             if (FileExists(path))
-            {
-                Font f = LoadFontEx(path, size, nullptr, 0);
-                if (f.texture.id != 0)
+                return path;
+        return "";
+    }
+
+    class Face
+    {
+    public:
+        void open(const char *name, float scale)
+        {
+            scale_ = scale;
+            path_ = systemFont();
+            for (const char *dir : {"tools/launcher/fonts/", "fonts/"})
+                if (FileExists((std::string(dir) + name).c_str()))
                 {
-                    SetTextureFilter(f.texture, TEXTURE_FILTER_BILINEAR);
-                    return f;
+                    path_ = std::string(dir) + name;
+                    break;
                 }
-            }
-        return GetFontDefault();
-    }
-
-    void text(const Font &font, const char *s, float x, float y, float size, Color color)
-    {
-        DrawTextEx(font, s, Vector2{x, y}, size, size * 0.04f, color);
-    }
-
-    float textWidth(const Font &font, const char *s, float size)
-    {
-        return MeasureTextEx(font, s, size, size * 0.04f).x;
-    }
-
-    // Slanted bar (parallelogram) used for the menu rows and the title plate.
-    void slab(float x, float y, float w, float h, float skew, Color top, Color bottom)
-    {
-        const Vector2 a{x + skew, y}, b{x + w + skew, y}, c{x + w, y + h}, d{x, y + h};
-        DrawTriangle(a, d, c, bottom);
-        DrawTriangle(a, c, b, top);
-    }
-
-    void background(int w, int h, double t)
-    {
-        DrawRectangleGradientV(0, 0, w, h, Color{8, 4, 5, 255}, Color{70, 6, 10, 255});
-        // sweeping stage lights
-        for (int i = 0; i < 3; ++i)
-        {
-            const float cx = w * (0.2f + 0.3f * i) + 60.0f * std::sin(t * 0.5 + i * 2.1);
-            const Color beam{255, 220, 200, 14};
-            DrawTriangle(Vector2{cx, -20.0f}, Vector2{cx - 150.0f, (float)h}, Vector2{cx + 150.0f, (float)h}, beam);
         }
-        // chain-link pattern
-        for (int x = -h; x < w; x += 28)
+        const Font &at(float size)
         {
-            DrawLineEx(Vector2{(float)x, (float)h}, Vector2{(float)x + h * 0.35f, h * 0.65f}, 1.0f, Color{255, 255, 255, 10});
-            DrawLineEx(Vector2{(float)x + h * 0.35f, (float)h}, Vector2{(float)x, h * 0.65f}, 1.0f, Color{255, 255, 255, 10});
+            const int px = std::max(6, static_cast<int>(std::lround(size * scale_)));
+            const auto have = sizes_.find(px);
+            if (have != sizes_.end())
+                return have->second;
+            static std::vector<int> letters = []
+            {
+                std::vector<int> v;
+                for (int c = 32; c < 256; ++c)
+                    if (c < 127 || c > 160)
+                        v.push_back(c);
+                for (int c : {0x2022, 0x2039, 0x203A, 0x2190, 0x2191, 0x2192, 0x2193})
+                    v.push_back(c);
+                return v;
+            }();
+            Font f = path_.empty() ? GetFontDefault() : LoadFontEx(path_.c_str(), px, letters.data(), static_cast<int>(letters.size()));
+            if (f.texture.id == 0)
+                f = GetFontDefault();
+            SetTextureFilter(f.texture, TEXTURE_FILTER_BILINEAR);
+            return sizes_[px] = f;
         }
-        DrawRectangleGradientV(0, h - 120, w, 120, Color{0, 0, 0, 0}, Color{0, 0, 0, 200});
-    }
+        float scale() const { return scale_; }
 
-    // ---- look (launcher design "A": a solid panel on the right of the cover, sections, a status bar) ----
-    // Fonts shipped in tools/launcher/fonts (SIL Open Font License, licences beside them): Anton for headings,
-    // Fira Sans for the rest. Without them the system fonts above are used.
-    struct UiFonts
-    {
-        Font head, body, bold;
-        bool bundled = false;
+    private:
+        std::string path_;
+        float scale_ = 1.0f;
+        std::map<int, Font> sizes_;
     };
-
-    Font loadBundled(const char *name, int size)
-    {
-        static std::vector<int> cps;
-        if (cps.empty())
-        {
-            for (int c = 32; c < 127; ++c)
-                cps.push_back(c);
-            for (int c : {0xB7, 0x2022, 0x2039, 0x203A, 0x2190, 0x2191, 0x2192, 0x2193})
-                cps.push_back(c);
-        }
-        for (const char *dir : {"tools/launcher/fonts/", "fonts/"})
-        {
-            const std::string path = std::string(dir) + name;
-            if (FileExists(path.c_str()))
-            {
-                Font f = LoadFontEx(path.c_str(), size, cps.data(), static_cast<int>(cps.size()));
-                if (f.texture.id != 0)
-                {
-                    SetTextureFilter(f.texture, TEXTURE_FILTER_BILINEAR);
-                    return f;
-                }
-            }
-        }
-        return Font{};
-    }
 
     namespace ui
     {
-        const Color kPanel{18, 16, 17, 242}, kRowSel{42, 35, 37, 255}, kAccent{255, 90, 79, 255}, kRed{216, 31, 38, 255};
-        const Color kInk{242, 239, 239, 255}, kMuted{207, 200, 201, 255}, kDim{163, 154, 155, 255}, kTrack{74, 66, 68, 255};
-        const Color kButton{31, 26, 28, 255}, kGold{255, 211, 107, 255}, kFooter{7, 6, 6, 248}, kGood{79, 209, 122, 255};
-        const Color kWarn{240, 190, 70, 255};
-        const float kX = 556.0f, kW = 380.0f;     // the panel's content column
-        const float kFooterY = 566.0f;             // the status bar (window height 600)
+        const Color kInk{244, 236, 224, 255}, kMuted{205, 196, 186, 255}, kDim{164, 154, 147, 255}, kTrack{84, 74, 72, 255};
+        const Color kRed{206, 20, 28, 255}, kGold{255, 190, 84, 255}, kGood{104, 214, 132, 255}, kWarn{255, 190, 84, 255}, kBad{255, 122, 108, 255};
+        const Color kNight{9, 7, 9, 255}, kCard{28, 22, 24, 225};
+        const float kW = 1280.0f, kH = 720.0f, kX = 72.0f; // the window everything is laid out for, and its left margin
+        const float kFootY = 684.0f;                       // the status line
 
-        void say(const Font &f, const char *s, float x, float y, float size, Color c, float spacing = 0.0f)
+        Color alpha(Color c, float a)
         {
-            DrawTextEx(f, s, Vector2{x, y}, size, spacing, c);
+            c.a = static_cast<unsigned char>(c.a * std::max(0.0f, std::min(1.0f, a)));
+            return c;
         }
-        float width(const Font &f, const char *s, float size, float spacing = 0.0f) { return MeasureTextEx(f, s, size, spacing).x; }
+        float width(Face &f, const std::string &s, float size, float spacing = 0.0f) { return MeasureTextEx(f.at(size), s.c_str(), size, spacing).x; }
+        void say(Face &f, const std::string &s, float x, float y, float size, Color c, float spacing = 0.0f)
+        {
+            const float k = f.scale();
+            DrawTextEx(f.at(size), s.c_str(), Vector2{std::round(x * k) / k, std::round(y * k) / k}, size, spacing, c);
+        }
+        void sayRight(Face &f, const std::string &s, float right, float y, float size, Color c, float spacing = 0.0f)
+        {
+            say(f, s, right - width(f, s, size, spacing), y, size, c, spacing);
+        }
 
         // The words of `s` in lines no wider than `w`.
-        std::vector<std::string> wrap(const Font &f, const std::string &s, float size, float w)
+        std::vector<std::string> wrap(Face &f, const std::string &s, float size, float w)
         {
             std::vector<std::string> lines;
             std::string line, word;
@@ -1390,7 +1339,7 @@ namespace
                 if (i == s.size() || s[i] == ' ')
                 {
                     const std::string next = line.empty() ? word : line + " " + word;
-                    if (!line.empty() && width(f, next.c_str(), size) > w)
+                    if (!line.empty() && width(f, next, size) > w)
                     {
                         lines.push_back(line);
                         line = word;
@@ -1407,46 +1356,67 @@ namespace
             return lines;
         }
 
-        void keycap(const Font &f, const char *k, float x, float y, float size)
+        // A slanted bar, like the menu's letters.
+        void slab(float x, float y, float w, float h, Color c)
         {
-            const float w = width(f, k, size) + 10.0f;
-            DrawRectangleRoundedLinesEx(Rectangle{x, y, w, size + 6.0f}, 0.3f, 4, 1.0f, Color{107, 97, 99, 255});
-            say(f, k, x + 5.0f, y + 3.0f, size, kInk);
+            const float skew = h * 0.22f;
+            const Vector2 a{x + skew, y}, b{x + w + skew, y}, d{x, y + h}, e{x + w, y + h};
+            DrawTriangle(a, d, e, c);
+            DrawTriangle(a, e, b, c);
         }
-        float keycapWidth(const Font &f, const char *k, float size) { return width(f, k, size) + 10.0f; }
 
-        // a bar for a 0-100 value
-        void meter(float x, float y, float w, int pct)
+        void keycap(Face &f, const char *k, float x, float y, float size)
         {
-            DrawRectangleRounded(Rectangle{x, y, w, 5.0f}, 1.0f, 4, kTrack);
+            DrawRectangleRoundedLinesEx(Rectangle{x, y, width(f, k, size) + 12.0f, size + 8.0f}, 0.3f, 4, 1.0f, Color{140, 128, 122, 255});
+            say(f, k, x + 6.0f, y + 4.0f, size, kInk);
+        }
+
+        void meter(float x, float y, float w, int pct, Color c)
+        {
+            slab(x, y, w, 10.0f, kTrack);
             if (pct > 0)
-                DrawRectangleRounded(Rectangle{x, y, w * pct / 100.0f, 5.0f}, 1.0f, 4, kInk);
+                slab(x, y, w * pct / 100.0f, 10.0f, c);
         }
 
-        // an on/off switch
         void toggle(float x, float y, bool on)
         {
-            DrawRectangleRounded(Rectangle{x, y, 30.0f, 16.0f}, 1.0f, 8, on ? kRed : kTrack);
-            DrawCircleV(Vector2{on ? x + 22.0f : x + 8.0f, y + 8.0f}, 6.0f, on ? kInk : Color{190, 182, 184, 255});
+            DrawRectangleRounded(Rectangle{x, y, 40.0f, 20.0f}, 1.0f, 10, on ? kRed : kTrack);
+            DrawCircleV(Vector2{on ? x + 30.0f : x + 10.0f, y + 10.0f}, 7.5f, on ? kInk : Color{186, 176, 170, 255});
         }
+    }
 
-        // choose-one cells, the chosen one filled
-        void segments(const Font &f, float right, float y, const char *const *names, int count, int chosen, float size)
+    // The launcher's look without the arena's pictures (or with "Backdrop: your cover"): plain stage lights, or the
+    // player's cover filling the window, with a slow tilt and embers rising over it.
+    void plainBackdrop(float w, float h, double t)
+    {
+        DrawRectangleGradientV(0, 0, (int)w, (int)h, Color{8, 4, 5, 255}, Color{70, 6, 10, 255});
+        for (int i = 0; i < 3; ++i)
         {
-            float w = 0.0f;
-            for (int i = 0; i < count; ++i)
-                w += width(f, names[i], size) + 14.0f;
-            float x = right - w;
-            DrawRectangleRoundedLinesEx(Rectangle{x, y, w, size + 8.0f}, 0.25f, 4, 1.0f, kTrack);
-            for (int i = 0; i < count; ++i)
-            {
-                const float cw = width(f, names[i], size) + 14.0f;
-                if (i == chosen)
-                    DrawRectangleRounded(Rectangle{x + 1.0f, y + 1.0f, cw - 2.0f, size + 6.0f}, 0.25f, 4, kInk);
-                say(f, names[i], x + 7.0f, y + 4.0f, size, i == chosen ? Color{18, 16, 17, 255} : kDim);
-                x += cw;
-            }
+            const float cx = w * (0.4f + 0.25f * i) + 60.0f * (float)std::sin(t * 0.5 + i * 2.1);
+            DrawTriangle(Vector2{cx, -20.0f}, Vector2{cx - 180.0f, h}, Vector2{cx + 180.0f, h}, Color{255, 220, 200, 14});
         }
+    }
+
+    void coverBackdrop(const Texture2D &cover, float w, float h, double t)
+    {
+        const float zoom = 1.07f + 0.02f * (float)std::sin(t * 0.21);
+        const float sw = w * zoom, sh = std::max(h * zoom, cover.height * (sw / cover.width));
+        const float phase = 0.5f - 0.5f * (float)std::cos(t * (2.0 * PI / 56.0)); // down and up again in 56 s, eased
+        const float oy = -(0.04f + 0.88f * phase) * (sh - h), ox = -(sw - w) * (0.5f + 0.25f * (float)std::sin(t * 0.13));
+        const unsigned char lum = (unsigned char)(232 + 14 * std::sin(t * 1.7) * std::sin(t * 0.37));
+        DrawTexturePro(cover, Rectangle{0, 0, (float)cover.width, (float)cover.height}, Rectangle{ox, oy, sw, sh}, Vector2{0, 0}, 0.0f, Color{lum, lum, lum, 255});
+        BeginBlendMode(BLEND_ADDITIVE);
+        for (int i = 0; i < 70; ++i)
+        {
+            const float seed = i * 12.9898f, speed = 18.0f + 34.0f * (0.5f + 0.5f * std::sin(seed * 3.1f));
+            const float life = std::fmod((float)t * speed + i * 97.0f, h + 80.0f);
+            const float ex = std::fmod(i * 137.5f, w) + 26.0f * (float)std::sin(t * 0.8 + seed) + life * 0.08f, ey = h + 20.0f - life;
+            const float fade = std::fmin(1.0f, life / 120.0f) * (1.0f - life / (h + 80.0f));
+            const float flick = 0.6f + 0.4f * (float)std::sin(t * 9.0 + seed * 5.0f), r = 1.2f + 1.6f * (0.5f + 0.5f * std::sin(seed * 7.7f));
+            DrawCircleV(Vector2{ex, ey}, r * 2.6f, Color{255, 90, 20, (unsigned char)(40 * fade * flick)});
+            DrawCircleV(Vector2{ex, ey}, r, Color{255, 190, 90, (unsigned char)(210 * fade * flick)});
+        }
+        EndBlendMode();
     }
 
     int g_screenW = 0, g_screenH = 0; // the screen the launcher was on when Play was pressed
@@ -1537,10 +1507,9 @@ int main(int argc, char **argv)
         return winSetup(disc) ? 0 : 1;
     }
 #endif
+    // --selftest <picture.png> [page]: draw one page, save it and quit (tools/launcher/build_launcher.sh)
     const char *selfTest = argc >= 3 && !std::strcmp(argv[1], "--selftest") ? argv[2] : nullptr;
-    const bool selfTestExtras = selfTest && argc >= 4 && !std::strcmp(argv[3], "extras");
-    const bool selfTestControls = selfTest && argc >= 4 && !std::strcmp(argv[3], "controls");
-    const bool selfTestOptions = selfTest && argc >= 4 && !std::strcmp(argv[3], "options");
+    const std::string testPage = selfTest && argc >= 4 ? argv[3] : "";
 
     Settings s;
     load(s);
@@ -1548,14 +1517,14 @@ int main(int argc, char **argv)
     if (s.updatecheck && (!selfTest || std::getenv("PS2X_LAUNCHER_FAKE_UPDATE")))
         startUpdateCheck(updates);
 
-    const int W = 960, H = 600;
+    const float W = ui::kW, H = ui::kH;
     SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_VSYNC_HINT);
     SetTraceLogLevel(LOG_WARNING);
     {
         ps2x_window::Check check;
-        InitWindow(W, H, "Def Jam Vendetta - Launcher");
+        InitWindow((int)W, (int)H, "Def Jam Vendetta - Launcher");
     }
-    // Everything is laid out for 960 x 600 and drawn twice that size where the screen has room (a smaller
+    // Everything is laid out for 1280 x 720 and drawn up to twice that size where the screen has room (a smaller
     // screen gets the largest size that fits). PS2X_LAUNCHER_SCALE=<number> picks the size.
     float uiScale = 2.0f;
     {
@@ -1563,12 +1532,12 @@ int main(int argc, char **argv)
         const float mw = static_cast<float>(GetMonitorWidth(mon)), mh = static_cast<float>(GetMonitorHeight(mon));
         if (mw > 0.0f && mh > 0.0f)
             uiScale = std::min(uiScale, std::min(mw * 0.92f / W, mh * 0.88f / H));
+        if (selfTest)
+            uiScale = 1.0f; // previews stay 1280 x 720
         if (const char *v = std::getenv("PS2X_LAUNCHER_SCALE"))
             if (std::atof(v) > 0.0)
                 uiScale = static_cast<float>(std::atof(v));
-        uiScale = std::max(1.0f, std::min(4.0f, uiScale));
-        if (selfTest && !std::getenv("PS2X_LAUNCHER_SCALE"))
-            uiScale = 1.0f; // previews stay 960 x 600
+        uiScale = std::max(0.6f, std::min(4.0f, uiScale));
         const int ww = static_cast<int>(W * uiScale), wh = static_cast<int>(H * uiScale);
         SetWindowSize(ww, wh);
         if (mw > 0.0f && mh > 0.0f)
@@ -1580,38 +1549,27 @@ int main(int argc, char **argv)
     const Camera2D uiCam{Vector2{0.0f, 0.0f}, Vector2{0.0f, 0.0f}, 0.0f, uiScale};
     SetTargetFPS(60);
     SetExitKey(KEY_NULL);
-    const Font titleFont = loadFont(96, true);
-    const Font uiFont = loadFont(40, false);
-    UiFonts fonts;
-    fonts.head = loadBundled("Anton-Regular.ttf", 112);
-    fonts.body = loadBundled("FiraSans-SemiBold.ttf", 56);
-    fonts.bold = loadBundled("FiraSans-Bold.ttf", 56);
-    fonts.bundled = fonts.head.texture.id != 0 && fonts.body.texture.id != 0 && fonts.bold.texture.id != 0;
-    if (!fonts.bundled)
-        fonts.head = titleFont, fonts.body = uiFont, fonts.bold = uiFont;
+    Face tag, head, body, bold;
+    tag.open("SedgwickAveDisplay-Regular.ttf", uiScale);
+    head.open("BarlowCondensed-ExtraBoldItalic.ttf", uiScale);
+    body.open("FiraSans-SemiBold.ttf", uiScale);
+    bold.open("FiraSans-Bold.ttf", uiScale);
 
-    // Optional cover picture supplied by the player (not part of the repository): launcher_art/cover.png or .jpg
+    // Optional cover picture supplied by the player (not part of the repository): launcher_art/cover.png or .jpg.
+    // It hangs beside the ring as the fight poster, or fills the window (Extras, Backdrop).
     Texture2D cover{};
     for (const char *path : {"launcher_art/cover.png", "launcher_art/cover.jpg", "launcher_art/cover.jpeg",
                              "launcher_art/boxart.png", "launcher_art/boxart.jpg"})
-        if (cover.id == 0 && FileExists(path))
-        {
-            cover = LoadTexture(path);
-            if (cover.id != 0)
-            {
-                GenTextureMipmaps(&cover);
-                SetTextureFilter(cover, TEXTURE_FILTER_TRILINEAR);
-            }
-        }
+        if (cover.id == 0)
+            cover = arena::loadPicture(path);
     const bool hasCover = cover.id != 0;
+    arena::Scene scene;
+    scene.load(cover);
 
-    bool haveGame = FileExists(kGame);
-    bool haveIso = FileExists(kIso);
-    bool haveDisc = FileExists(kElf);
+    bool haveGame = FileExists(kGame), haveIso = FileExists(kIso), haveDisc = FileExists(kElf);
     bool ready = haveGame && haveIso && haveDisc;
-    const bool selfTestSetup = selfTest && argc >= 4 && !std::strcmp(argv[3], "setup");
     Setup setup;
-    if (selfTestSetup)
+    if (testPage == "setup")
     {
         ready = haveDisc = haveIso = false;
         setup.found = "/home/you/Games/Def Jam - Vendetta (USA).iso";
@@ -1624,395 +1582,153 @@ int main(int argc, char **argv)
     const int nSmooth = countFiles("movies_hd", ".x2.h264");
     const int nPrompts[3] = {1, countFiles("textures_prompts/xbox", ".png"), countFiles("textures_prompts/switch", ".png")};
 
-    enum Item { Play, Resolution, Display, Aspect, Sharpen, Renderer, Controls, Options, Extras, Quit, HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Report,
-                Rumble, MusicVol, SfxVol, Fps, FocusPause, SkipIntro, KeyboardRow, UpdateCheckRow, HideCursor, AchToasts, RecordingRow, AchRow, StatsRow, RestoreRow, OpenFolder, Back };
-    static const Item kMainPage[] = {Play, Resolution, Display, Aspect, Sharpen, Renderer, MusicVol, SfxVol, Rumble, Controls, Options, Extras, Quit};
-    static const Item kExtrasPage[] = {HdTex, HdMovies, Smooth, Prompts, SfxFilter, Unlock, Capture, Perf, Handheld, Report, Back};
-    static const Item kOptionsPage[] = {KeyboardRow, Fps, FocusPause, SkipIntro, HideCursor, AchToasts, RecordingRow, UpdateCheckRow, AchRow, StatsRow, RestoreRow, OpenFolder, Back};
-    const int kMainCount = static_cast<int>(sizeof(kMainPage) / sizeof(kMainPage[0]));
-    const int kExtrasCount = static_cast<int>(sizeof(kExtrasPage) / sizeof(kExtrasPage[0]));
-    const int kOptionsCount = static_cast<int>(sizeof(kOptionsPage) / sizeof(kOptionsPage[0]));
-    const auto kMainIndexOf = [&](Item it)
+    // ---- the pages ----
+    enum Page { Home, Picture, Sound, ControlsPage, Game, Extras, PageCount, Mapping, Achievements, StatsPage, RestorePage };
+    enum Item { Play, GoPicture, GoSound, GoControls, GoGame, GoRecord, GoExtras, Quit,
+                Resolution, Display, Aspect, Sharpen, Renderer, HdTex, HdMovies, Smooth,
+                MusicVol, SfxVol, SfxFilter,
+                MapButtons, KeyboardRow, Prompts, Rumble,
+                SkipIntro, FocusPause, HideCursor, Fps, AchToasts, RecordingRow, Unlock,
+                OpenFolder, RestoreRow, Report, UpdateCheckRow, Handheld, Backdrop, Capture, Perf, Back };
+    static const std::vector<Item> kItems[PageCount] = {
+        {Play, GoPicture, GoSound, GoControls, GoGame, GoRecord, GoExtras, Quit},
+        {Resolution, Display, Aspect, Sharpen, Renderer, HdTex, HdMovies, Smooth, Back},
+        {MusicVol, SfxVol, SfxFilter, Back},
+        {MapButtons, Prompts, Rumble, KeyboardRow, Back},
+        {SkipIntro, FocusPause, HideCursor, Fps, AchToasts, RecordingRow, Unlock, Back},
+        {OpenFolder, RestoreRow, Report, UpdateCheckRow, Backdrop, Handheld, Capture, Perf, Back}};
+    static const char *kPageNames[PageCount] = {"", "PICTURE", "SOUND", "CONTROLS", "GAME", "EXTRAS"};
+    // rows that do something instead of holding a value
+    const auto isAction = [](Item it) { return it <= Quit || it == MapButtons || it == OpenFolder || it == RestoreRow || it == Report || it == Handheld || it == Back; };
+
+    int page = Home, selected = 0, nextPage = -1, nextRow = 0;
+    if (testPage == "picture") page = Picture;
+    else if (testPage == "sound") page = Sound;
+    else if (testPage == "controls") page = ControlsPage;
+    else if (testPage == "game") page = Game;
+    else if (testPage == "extras") page = Extras;
+    else if (testPage == "mapping") page = Mapping;
+    else if (testPage == "achievements") page = Achievements;
+    else if (testPage == "stats") page = StatsPage;
+    else if (testPage == "restore") page = RestorePage;
+    const auto homeRow = [&](int from) // the menu line that leads to a page
     {
-        for (int i = 0; i < kMainCount; ++i)
-            if (kMainPage[i] == it)
-                return i;
-        return 0;
+        const Item it = from == Picture ? GoPicture : from == Sound ? GoSound : from == ControlsPage ? GoControls : from == Game ? GoGame
+                      : from == Extras ? GoExtras : from == Achievements || from == StatsPage ? GoRecord : Play;
+        return static_cast<int>(std::find(kItems[Home].begin(), kItems[Home].end(), it) - kItems[Home].begin());
     };
-    std::string reportNote; // what the Report row says after a report was made
+    const auto rowOf = [&](int p, Item it) { return static_cast<int>(std::find(kItems[p].begin(), kItems[p].end(), it) - kItems[p].begin()); };
+
+    std::string reportNote;    // what the Report row says after a report was made
     bool handheldDone = false; // "applied" shown on the Handheld row until the page is left
-    bool extras = selfTestExtras, options = selfTestOptions;
-    int selected = 0;
-    // Controls page: one row per PS2 button, then "reset to defaults" and "back" (tools/input/ps2x_controls.h).
-    bool controlsPage = selfTestControls, waiting = false;
-    int ctlSelected = 0;
+    int folderPick = 0;        // Open folder: 0 the game folder, 1 screenshots, 2 saves
+    static const char *kFolderNames[] = {"Game folder", "Screenshots", "Saves"};
+    static const char *kFolderSubs[] = {"", "screenshots", "disc/mc0"};
+    // Button mapping: one row per PS2 button, then "reset to defaults" and "back" (tools/input/ps2x_controls.h)
+    bool waiting = false;
     double waitStart = 0.0;
     ps2x_controls::Map ctlMap = ps2x_controls::load();
     const int kCtlReset = ps2x_controls::ButtonCount, kCtlBack = ps2x_controls::ButtonCount + 1, kCtlRows = ps2x_controls::ButtonCount + 2;
-    // the Achievements page (1) and the Restore a backup page (2), opened from More options
-    int listPage = 0, listSelected = 0, restoreArmed = -1;
+    // Restore a backup
+    std::vector<Backup> backups = listBackups();
+    int restoreArmed = -1;
+    std::string restoreNote;
+    // Achievements and stats
     std::vector<long long> achWhen;
     int achWins = 0;
-    std::vector<Backup> backups;
-    Stats stats;
-    std::string restoreNote;
-    int folderPick = 0; // Open folder: 0 the game folder, 1 screenshots, 2 saves
-    static const char *kFolderNames[] = {"Game folder", "Screenshots", "Saves"};
-    static const char *kFolderSubs[] = {"", "screenshots", "disc/mc0"};
-    if (selfTest && argc >= 4 && !std::strcmp(argv[3], "achievements"))
-        listPage = 1, loadAchievements(achWhen, achWins);
-    if (selfTest && argc >= 4 && !std::strcmp(argv[3], "stats"))
-        listPage = 3, stats = loadStats();
-    if (selfTest && argc >= 4 && !std::strcmp(argv[3], "restore"))
-        listPage = 2, backups = listBackups();
-    bool start = false, quit = false;
-    int frames = 0;
+    loadAchievements(achWhen, achWins);
+    Stats stats = loadStats();
+    const auto unlocked = [&] { return static_cast<int>(std::count_if(achWhen.begin(), achWhen.end(), [](long long w) { return w != 0; })); };
+
+    bool start = false, quit = false, padLast = false, dragging = false;
+    double playAt = -1.0; // when Play was pressed: the lights come up, then the game starts
+    const double kPlaySeconds = 1.15;
+    int frames = 0, stickHeld = 0;
+    double stickNext = 0.0;
+    float slabY = -1.0f, slabW = 0.0f, pageIn = 1.0f; // the red bar behind the chosen line; how far the page has slid in
 
     while (!WindowShouldClose() && !start && !quit)
     {
+        if (nextPage >= 0)
+        {
+            page = nextPage;
+            selected = nextRow;
+            nextPage = -1;
+            pageIn = 0.0f;
+            slabY = -1.0f;
+            dragging = false;
+        }
+        arena::cleanFpu();
         const double t = GetTime();
+        const float dt = selfTest ? 1.0f : std::min(0.1f, GetFrameTime());
+        const bool frozen = playAt >= 0.0; // the game is starting: nothing else is taken
         int move = 0, change = 0;
-        bool accept = false;
-        if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) move = 1;
-        if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) move = -1;
-        if (IsKeyPressed(KEY_RIGHT) || IsKeyPressed(KEY_D)) change = 1;
-        if (IsKeyPressed(KEY_LEFT) || IsKeyPressed(KEY_A)) change = -1;
-        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) accept = true;
-        bool back = IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACKSPACE);
+        bool accept = false, back = false, clear = false;
+        const auto key = [](int k) { return IsKeyPressed(k) || IsKeyPressedRepeat(k); };
+        if (key(KEY_DOWN) || key(KEY_S)) move = 1;
+        if (key(KEY_UP) || key(KEY_W)) move = -1;
+        if (key(KEY_RIGHT) || key(KEY_D)) change = 1;
+        if (key(KEY_LEFT) || key(KEY_A)) change = -1;
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_KP_ENTER) || IsKeyPressed(KEY_SPACE)) accept = true;
+        if (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_BACKSPACE)) back = true;
+        if (IsKeyPressed(KEY_DELETE)) clear = true;
+        if (move || change || accept || back || clear || GetMouseDelta().x != 0.0f || GetMouseDelta().y != 0.0f)
+            padLast = false;
+        int stick = 0;
+        bool padUsed = false;
         for (int pad = 0; pad < 4; ++pad)
         {
             if (!IsGamepadAvailable(pad))
                 continue;
-            if (IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_LEFT_FACE_DOWN)) move = 1;
-            if (IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_LEFT_FACE_UP)) move = -1;
-            if (IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_LEFT_FACE_RIGHT)) change = 1;
-            if (IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_LEFT_FACE_LEFT)) change = -1;
-            if (IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_DOWN) || IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_MIDDLE_RIGHT))
-                accept = true;
-            if (IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT))
-                back = true;
+            const auto hit = [&](int b) { const bool p = IsGamepadButtonPressed(pad, b); padUsed = padUsed || p; return p; };
+            if (hit(GAMEPAD_BUTTON_LEFT_FACE_DOWN)) move = 1;
+            if (hit(GAMEPAD_BUTTON_LEFT_FACE_UP)) move = -1;
+            if (hit(GAMEPAD_BUTTON_LEFT_FACE_RIGHT)) change = 1;
+            if (hit(GAMEPAD_BUTTON_LEFT_FACE_LEFT)) change = -1;
+            if (hit(GAMEPAD_BUTTON_RIGHT_FACE_DOWN) || hit(GAMEPAD_BUTTON_MIDDLE_RIGHT)) accept = true;
+            if (hit(GAMEPAD_BUTTON_RIGHT_FACE_RIGHT)) back = true;
+            if (hit(GAMEPAD_BUTTON_RIGHT_FACE_UP)) clear = true;
+            if (glfwJoystickIsGamepad(pad))
+            {
+                const float x = GetGamepadAxisMovement(pad, GAMEPAD_AXIS_LEFT_X), y = GetGamepadAxisMovement(pad, GAMEPAD_AXIS_LEFT_Y);
+                if (std::fabs(y) > 0.6f && std::fabs(y) > std::fabs(x)) stick = y > 0.0f ? 2 : -2;
+                else if (std::fabs(x) > 0.6f) stick = x > 0.0f ? 1 : -1;
+            }
         }
-        if (controlsPage)
+        if (stick != 0 && (stick != stickHeld || t >= stickNext)) // the stick counts once, then repeats while held
         {
-            if (waiting)
-            {
-                // The next key or controller button pressed becomes the mapping; nothing for 5 s cancels.
-                int key = 0, padIn = -1;
-                while (const int k = GetKeyPressed())
-                    if (key == 0 && !ps2x_controls::keyReserved(k))
-                        key = k;
-                // raylib's button numbers, in ps2x_controls' order (A B X Y LB RB Back Start Guide LS RS, D-pad, LT RT)
-                static const int kRaylib[ps2x_controls::PadInputCount] = {
-                    GAMEPAD_BUTTON_RIGHT_FACE_DOWN, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT, GAMEPAD_BUTTON_RIGHT_FACE_LEFT, GAMEPAD_BUTTON_RIGHT_FACE_UP,
-                    GAMEPAD_BUTTON_LEFT_TRIGGER_1, GAMEPAD_BUTTON_RIGHT_TRIGGER_1, GAMEPAD_BUTTON_MIDDLE_LEFT, GAMEPAD_BUTTON_MIDDLE_RIGHT,
-                    GAMEPAD_BUTTON_MIDDLE, GAMEPAD_BUTTON_LEFT_THUMB, GAMEPAD_BUTTON_RIGHT_THUMB, GAMEPAD_BUTTON_LEFT_FACE_UP,
-                    GAMEPAD_BUTTON_LEFT_FACE_RIGHT, GAMEPAD_BUTTON_LEFT_FACE_DOWN, GAMEPAD_BUTTON_LEFT_FACE_LEFT,
-                    GAMEPAD_BUTTON_LEFT_TRIGGER_2, GAMEPAD_BUTTON_RIGHT_TRIGGER_2};
-                for (int pad = 0; pad < 4 && padIn < 0; ++pad)
-                    if (IsGamepadAvailable(pad))
-                        for (int i = 0; i < ps2x_controls::PadInputCount && padIn < 0; ++i)
-                            if (IsGamepadButtonPressed(pad, kRaylib[i]))
-                                padIn = i;
-                if (t - waitStart < 0.15)
-                    key = 0, padIn = -1; // the press that started waiting
-                if (key)
-                    ps2x_controls::bindKey(ctlMap, ctlSelected, key);
-                if (padIn >= 0)
-                    ps2x_controls::bindPad(ctlMap, ctlSelected, padIn);
-                if (key || padIn >= 0 || t - waitStart > 5.0)
-                {
-                    waiting = false;
-                    ps2x_controls::save(ctlMap);
-                }
-            }
-            else
-            {
-                bool clear = IsKeyPressed(KEY_DELETE);
-                for (int pad = 0; pad < 4; ++pad)
-                    if (IsGamepadAvailable(pad) && IsGamepadButtonPressed(pad, GAMEPAD_BUTTON_RIGHT_FACE_UP))
-                        clear = true;
-                // the mouse: hovering picks a row, a click acts on it (same rows as drawn below)
-                {
-                    const Vector2 m{GetMousePosition().x / uiScale, GetMousePosition().y / uiScale};
-                    for (int i = 0; i < kCtlRows; ++i)
-                        if (CheckCollisionPointRec(m, Rectangle{100.0f, 104.0f + i * 23.0f, 760.0f, 21.0f}))
-                        {
-                            if (GetMouseDelta().x != 0.0f || GetMouseDelta().y != 0.0f)
-                                ctlSelected = i;
-                            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-                            {
-                                ctlSelected = i;
-                                accept = true;
-                            }
-                        }
-                }
-                ctlSelected = (ctlSelected + move + kCtlRows) % kCtlRows;
-                if (accept && ctlSelected < ps2x_controls::ButtonCount)
-                {
-                    waiting = true;
-                    waitStart = t;
-                    while (GetKeyPressed()) {}
-                }
-                else if (accept && ctlSelected == kCtlReset)
-                {
-                    ctlMap = ps2x_controls::defaults();
-                    ps2x_controls::save(ctlMap);
-                }
-                else if (clear && ctlSelected < ps2x_controls::ButtonCount)
-                {
-                    ctlMap.b[ctlSelected] = ps2x_controls::Binding{};
-                    ps2x_controls::save(ctlMap);
-                }
-                if (back || (accept && ctlSelected == kCtlBack))
-                    controlsPage = false;
-            }
-            if (IsFileDropped())
-                UnloadDroppedFiles(LoadDroppedFiles());
-
-            BeginDrawing();
-            BeginMode2D(uiCam);
-            background(W, H, t);
-            DrawRectangle(0, 0, W, H, Color{0, 0, 0, 120});
-            DrawRectangleRounded(Rectangle{70.0f, 16.0f, 820.0f, ui::kFooterY - 30.0f}, 0.03f, 6, ui::kPanel);
-            ui::say(fonts.bold, kSubtitle, 100.0f, 30.0f, 11.0f, ui::kAccent, 2.2f);
-            ui::say(fonts.head, "CONTROLS", 100.0f, 44.0f, 30.0f, ui::kInk, 1.5f);
-            const float rowX = 100.0f, rowW = 760.0f, rowY0 = 104.0f, rowH = 23.0f;
-            const float colKeys = rowX + 190.0f, colPad = rowX + 500.0f;
-            ui::say(fonts.bold, "PS2 BUTTON", rowX + 12.0f, rowY0 - 20.0f, 10.0f, ui::kDim, 2.2f);
-            ui::say(fonts.bold, "KEYBOARD", colKeys, rowY0 - 20.0f, 10.0f, ui::kDim, 2.2f);
-            ui::say(fonts.bold, "CONTROLLER", colPad, rowY0 - 20.0f, 10.0f, ui::kDim, 2.2f);
-            for (int i = 0; i < kCtlRows; ++i)
-            {
-                const float y = rowY0 + i * rowH;
-                const bool on = i == ctlSelected;
-                const float pulse = on ? 0.5f + 0.5f * std::sin(t * 5.0) : 0.0f;
-                const Rectangle r{rowX, y, rowW, rowH - 2.0f};
-                if (on)
-                {
-                    DrawRectangleRounded(r, 0.25f, 6, ui::kRowSel);
-                    DrawRectangleRoundedLinesEx(r, 0.25f, 6, 1.6f, Color{ui::kAccent.r, ui::kAccent.g, ui::kAccent.b, (unsigned char)(190 + 65 * pulse)});
-                }
-                else if (i >= ps2x_controls::ButtonCount)
-                    DrawRectangleRounded(r, 0.25f, 6, ui::kButton);
-                if (i < ps2x_controls::ButtonCount)
-                {
-                    const ps2x_controls::Binding &b = ctlMap.b[i];
-                    ui::say(on ? fonts.bold : fonts.body, ps2x_controls::kButtonLabel[i], rowX + 12.0f, y + 4.0f, 13.0f, ui::kInk);
-                    const Color vc = on ? ui::kGold : ui::kMuted;
-                    if (on && waiting)
-                    {
-                        char wait[80];
-                        std::snprintf(wait, sizeof(wait), "Press a key or controller button...  (%d)", 5 - (int)(t - waitStart));
-                        ui::say(fonts.bold, wait, colKeys, y + 4.0f, 13.0f, vc);
-                    }
-                    else
-                    {
-                        ui::say(fonts.body, ps2x_controls::keysText(b).c_str(), colKeys, y + 4.0f, 13.0f, vc);
-                        ui::say(fonts.body, ps2x_controls::padText(b), colPad, y + 4.0f, 13.0f, vc);
-                    }
-                }
-                else
-                    ui::say(fonts.bold, i == kCtlReset ? "Reset to defaults" : "\xE2\x80\xB9  Back", rowX + 12.0f, y + 4.0f, 13.0f, ui::kInk);
-            }
-            const char *help1 = "Enter / A: change, then press the new key or button.   Delete / Y: clear.   Esc / B: back.";
-            const char *help2 = "Saved to controls.cfg. Also on the Controls page of the in-game settings (F1 or L3+R3).";
-            ui::say(fonts.body, help1, rowX, ui::kFooterY - 46.0f, 12.0f, ui::kMuted);
-            ui::say(fonts.body, help2, rowX, ui::kFooterY - 29.0f, 12.0f, ui::kDim);
-            DrawRectangle(0, (int)ui::kFooterY, W, H - (int)ui::kFooterY, ui::kFooter);
-            ui::say(fonts.bold, DJV_VERSION, 18.0f, ui::kFooterY + 10.0f, 11.5f, ui::kDim);
-            EndMode2D();
-            EndDrawing();
-            if (selfTest && ++frames == 5)
-            {
-                Image img = LoadImageFromScreen();
-                ExportImage(img, selfTest);
-                UnloadImage(img);
-                quit = true;
-            }
-            continue;
+            stickNext = t + (stick != stickHeld ? 0.38 : 0.12);
+            padUsed = true;
+            if (std::abs(stick) == 2) move = stick / 2;
+            else change = stick;
         }
-        if (listPage != 0)
+        stickHeld = stick;
+        padLast = padLast || padUsed;
+        const Vector2 mouse{GetMousePosition().x / uiScale, GetMousePosition().y / uiScale};
+        const bool mouseMoved = GetMouseDelta().x != 0.0f || GetMouseDelta().y != 0.0f, click = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+        bool clicked = false; // this frame's accept or change came from the mouse
+        if (frozen || waiting)
+            move = change = 0, accept = back = false;
+
+        const auto open = [&](int to, int row)
         {
-            // ---- Achievements (1) / Restore a backup (2) ----
-            const bool ach = listPage == 1 || listPage == 3; // pages to look at (Esc / Enter: back), not to pick from
-            const bool statsPage = listPage == 3;
-            const int rowsN = ach ? 0 : static_cast<int>(backups.size()) + 1; // the backups, then Back
-            const float rowX = 100.0f, rowW = 760.0f, rowY0 = 104.0f, rowH = 23.0f;
-            if (!ach)
-            {
-                const Vector2 m{GetMousePosition().x / uiScale, GetMousePosition().y / uiScale};
-                for (int i = 0; i < rowsN; ++i)
-                    if (CheckCollisionPointRec(m, Rectangle{rowX, rowY0 + i * rowH, rowW, rowH - 2.0f}))
-                    {
-                        if (GetMouseDelta().x != 0.0f || GetMouseDelta().y != 0.0f)
-                            listSelected = i;
-                        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-                            listSelected = i, accept = true;
-                    }
-                if (move != 0)
-                {
-                    listSelected = (listSelected + move + rowsN) % rowsN;
-                    restoreArmed = -1; // moving away cancels "press again to restore"
-                }
-                if (accept && listSelected < rowsN - 1)
-                {
-                    if (restoreArmed == listSelected)
-                    {
-                        restoreNote = restoreBackup(backups[listSelected]);
-                        restoreArmed = -1;
-                        load(s); // a restored launcher.cfg takes effect at once
-                        ctlMap = ps2x_controls::load();
-                        backups = listBackups();
-                        listSelected = std::min(listSelected, static_cast<int>(backups.size()));
-                    }
-                    else
-                    {
-                        restoreArmed = listSelected;
-                        restoreNote.clear();
-                    }
-                }
-            }
-            if (back || (ach && accept) || (!ach && accept && listSelected == rowsN - 1))
-            {
-                listPage = 0;
-                restoreArmed = -1;
-                restoreNote.clear();
-            }
-            if (IsFileDropped())
-                UnloadDroppedFiles(LoadDroppedFiles());
+            nextPage = to; // from the next frame on, so that one press can't act on both pages
+            nextRow = row;
+        };
+        const auto leave = [&] // back to where this page was opened from
+        {
+            handheldDone = false;
+            reportNote.clear();
+            restoreArmed = -1;
+            restoreNote.clear();
+            if (page == Mapping) open(ControlsPage, rowOf(ControlsPage, MapButtons));
+            else if (page == RestorePage) open(Extras, rowOf(Extras, RestoreRow));
+            else open(Home, homeRow(page));
+        };
 
-            BeginDrawing();
-            BeginMode2D(uiCam);
-            background(W, H, t);
-            DrawRectangle(0, 0, W, H, Color{0, 0, 0, 120});
-            DrawRectangleRounded(Rectangle{70.0f, 16.0f, 820.0f, ui::kFooterY - 30.0f}, 0.03f, 6, ui::kPanel);
-            ui::say(fonts.bold, kSubtitle, 100.0f, 30.0f, 11.0f, ui::kAccent, 2.2f);
-            ui::say(fonts.head, statsPage ? "STATS" : (ach ? "ACHIEVEMENTS" : "RESTORE A BACKUP"), 100.0f, 44.0f, 30.0f, ui::kInk, 1.5f);
-            if (statsPage)
-            {
-                // left: the record; right: wins with each fighter
-                const int fights = stats.wins + stats.losses;
-                char buf[96];
-                const auto line = [&](int i, const char *name, const char *value)
-                {
-                    const float y = 104.0f + i * 27.0f;
-                    DrawRectangleRounded(Rectangle{rowX, y, 380.0f, 24.0f}, 0.25f, 6, ui::kButton);
-                    ui::say(fonts.body, name, rowX + 12.0f, y + 5.0f, 13.0f, ui::kMuted);
-                    ui::say(fonts.bold, value, rowX + 368.0f - ui::width(fonts.bold, value, 13.0f), y + 5.0f, 13.0f, ui::kInk);
-                };
-                std::snprintf(buf, sizeof(buf), "%d", stats.wins); line(0, "Fights won", buf);
-                std::snprintf(buf, sizeof(buf), "%d", stats.losses); line(1, "Fights lost", buf);
-                std::snprintf(buf, sizeof(buf), "%d%%", fights ? (stats.wins * 100 + fights / 2) / fights : 0); line(2, "Win rate", buf);
-                std::snprintf(buf, sizeof(buf), "%d", stats.streak); line(3, "Winning streak now", buf);
-                std::snprintf(buf, sizeof(buf), "%d", stats.best); line(4, "Best winning streak", buf);
-                std::snprintf(buf, sizeof(buf), "%d", stats.pins); line(5, "Wins by pin", buf);
-                std::snprintf(buf, sizeof(buf), "%d", stats.kos); line(6, "Wins by knockout", buf);
-                std::snprintf(buf, sizeof(buf), "%d", stats.subs); line(7, "Wins by submission", buf);
-                std::snprintf(buf, sizeof(buf), "%d", stats.blazin); line(8, "Blazin' moves landed", buf);
-                std::snprintf(buf, sizeof(buf), "%lldh %02lldm", stats.secs / 3600, (stats.secs / 60) % 60); line(9, "Time fought", buf);
-                ui::say(fonts.bold, "WINS WITH EACH FIGHTER", rowX + 400.0f, 88.0f, 11.0f, ui::kAccent, 2.0f);
-                if (stats.winsWith.empty())
-                    ui::say(fonts.body, "None yet.", rowX + 400.0f, 108.0f, 13.0f, ui::kMuted);
-                const int topN = std::min<int>(static_cast<int>(stats.winsWith.size()), 12);
-                const int most = topN ? std::max(1, stats.winsWith[0].first) : 1;
-                for (int i = 0; i < topN; ++i)
-                {
-                    const float y = 104.0f + i * 27.0f;
-                    const auto &w = stats.winsWith[i];
-                    ui::say(fonts.body, fighterName(w.second), rowX + 400.0f, y + 5.0f, 13.0f, ui::kInk);
-                    DrawRectangleRounded(Rectangle{rowX + 530.0f, y + 6.0f, 190.0f * w.first / most, 12.0f}, 0.5f, 6, ui::kAccent);
-                    std::snprintf(buf, sizeof(buf), "%d", w.first);
-                    ui::say(fonts.bold, buf, rowX + 728.0f, y + 5.0f, 13.0f, ui::kInk);
-                }
-                const char *help = "Counted from player 1's side since this version; fights with the health or momentum cheats on do not count.   Esc / B: back.";
-                ui::say(fonts.body, help, rowX, ui::kFooterY - 29.0f, 11.0f, ui::kDim);
-            }
-            else if (ach)
-            {
-                int got = 0;
-                for (long long w : achWhen)
-                    got += w != 0 ? 1 : 0;
-                char sub[96];
-                std::snprintf(sub, sizeof(sub), "%d of %d unlocked     fights won: %d", got, kAchCount, achWins);
-                ui::say(fonts.bold, sub, 100.0f, 82.0f, 12.0f, ui::kMuted);
-                // two columns of cards: the name, what to do, and when it was unlocked
-                const int perCol = (kAchCount + 1) / 2;
-                const float colW = 374.0f, cardH = 33.0f, y0 = 104.0f;
-                for (int i = 0; i < kAchCount; ++i)
-                {
-                    const float x = rowX + (i / perCol) * (colW + 12.0f), y = y0 + (i % perCol) * (cardH + 2.0f);
-                    const bool have = achWhen[i] != 0;
-                    DrawRectangleRounded(Rectangle{x, y, colW, cardH}, 0.2f, 6, have ? Color{60, 48, 14, 235} : ui::kButton);
-                    ui::say(fonts.bold, kAchievements[i].name, x + 10.0f, y + 3.0f, 12.0f, have ? Color{255, 225, 120, 255} : ui::kMuted);
-                    ui::say(fonts.body, kAchievements[i].desc, x + 10.0f, y + 18.0f, 10.0f, have ? ui::kInk : ui::kDim);
-                    char when[32] = "LOCKED";
-                    if (have && achWhen[i] > 1)
-                    {
-                        const std::time_t tt = static_cast<std::time_t>(achWhen[i]);
-                        std::strftime(when, sizeof(when), "%b %d %Y", std::localtime(&tt));
-                    }
-                    else if (have)
-                        std::snprintf(when, sizeof(when), "UNLOCKED");
-                    ui::say(fonts.bold, when, x + colW - 10.0f - ui::width(fonts.bold, when, 10.0f), y + 4.0f, 10.0f, have ? ui::kGood : ui::kDim);
-                }
-                const char *help = "Earned in the game, from player 1's side. Fights with the health or momentum cheats on do not count.   Esc / B: back.";
-                ui::say(fonts.body, help, rowX, ui::kFooterY - 29.0f, 11.0f, ui::kDim);
-            }
-            else
-            {
-                if (backups.empty())
-                    ui::say(fonts.body, "No backups yet. The game makes one at every start when your saves or settings have changed.", rowX + 12.0f, rowY0 - 20.0f, 12.0f, ui::kMuted);
-                for (int i = 0; i < rowsN; ++i)
-                {
-                    const float y = rowY0 + i * rowH;
-                    const bool on = i == listSelected;
-                    const float pulse = on ? 0.5f + 0.5f * std::sin(t * 5.0) : 0.0f;
-                    const Rectangle r{rowX, y, rowW, rowH - 2.0f};
-                    if (on)
-                    {
-                        DrawRectangleRounded(r, 0.25f, 6, ui::kRowSel);
-                        DrawRectangleRoundedLinesEx(r, 0.25f, 6, 1.6f, Color{ui::kAccent.r, ui::kAccent.g, ui::kAccent.b, (unsigned char)(190 + 65 * pulse)});
-                    }
-                    else if (i == rowsN - 1)
-                        DrawRectangleRounded(r, 0.25f, 6, ui::kButton);
-                    if (i == rowsN - 1)
-                    {
-                        ui::say(fonts.bold, "\xE2\x80\xB9  Back", rowX + 12.0f, y + 4.0f, 13.0f, ui::kInk);
-                        continue;
-                    }
-                    ui::say(on ? fonts.bold : fonts.body, backups[i].label.c_str(), rowX + 12.0f, y + 4.0f, 13.0f, ui::kInk);
-                    const char *what = restoreArmed == i ? "Press Enter again to restore" : (on ? "Enter: restore" : "");
-                    ui::say(fonts.bold, what, rowX + rowW - 12.0f - ui::width(fonts.bold, what, 12.0f), y + 4.5f, 12.0f,
-                            restoreArmed == i ? ui::kWarn : ui::kGold);
-                }
-                const std::string help1 = restoreNote.empty()
-                                              ? "Saves are your memory cards; Settings are launcher.cfg, controls.cfg and achievements.cfg."
-                                              : restoreNote;
-                const char *help2 = "What is there now is kept as a new backup first, so a restore can be undone. Esc / B: back.";
-                ui::say(fonts.body, help1.c_str(), rowX, ui::kFooterY - 46.0f, 12.0f, restoreNote.empty() ? ui::kMuted : ui::kGood);
-                ui::say(fonts.body, help2, rowX, ui::kFooterY - 29.0f, 12.0f, ui::kDim);
-            }
-            DrawRectangle(0, (int)ui::kFooterY, W, H - (int)ui::kFooterY, ui::kFooter);
-            ui::say(fonts.bold, DJV_VERSION, 18.0f, ui::kFooterY + 10.0f, 11.5f, ui::kDim);
-            EndMode2D();
-            EndDrawing();
-            if (selfTest && ++frames == 5)
-            {
-                Image img = LoadImageFromScreen();
-                ExportImage(img, selfTest);
-                UnloadImage(img);
-                quit = true;
-            }
-            continue;
-        }
         // ---- first-time setup ----
         const bool needDisc = !haveDisc || !haveIso;
         std::string foundDisc, setupNote;
-        {
-            std::lock_guard<std::mutex> g(setup.lock);
-            foundDisc = setup.found;
-            setupNote = setup.note;
-        }
         if (!ready && !selfTest)
         {
             if (setup.pid > 0)
@@ -2064,626 +1780,840 @@ int main(int argc, char **argv)
                     }
                     UnloadDroppedFiles(dropped);
                 }
-                if (needDisc && IsKeyPressed(KEY_O))
+                if (needDisc && IsKeyPressed(KEY_O) && !waiting)
                     startChooser(setup);
             }
         }
         else if (IsFileDropped())
             UnloadDroppedFiles(LoadDroppedFiles());
+        {
+            std::lock_guard<std::mutex> g(setup.lock);
+            foundDisc = setup.found;
+            setupNote = setup.note;
+        }
         const bool setupBusy = setup.pid > 0;
 
-        const Item *items = options ? kOptionsPage : (extras ? kExtrasPage : kMainPage);
-        const int Count = options ? kOptionsCount : (extras ? kExtrasCount : kMainCount);
-        const auto isAction = [](Item it) { return it == Play || it == Quit || it == Extras || it == Options || it == Back || it == Controls || it == Handheld || it == Report ||
-                                                   it == AchRow || it == StatsRow || it == RestoreRow; };
+        // ---- where the lines of this page are; the mouse and the drawing use the same places ----
+        const bool list = page < PageCount;
+        const float rowX = ui::kX, rowW = 560.0f, rowH = 42.0f, rowY0 = 176.0f;
+        const float wideX = 96.0f, wideW = 1088.0f, mapY0 = 150.0f, mapH = 28.0f, bakY0 = 176.0f, bakH = 36.0f;
+        std::vector<Rectangle> rows;
+        if (page == Home)
+            for (size_t i = 0; i < kItems[Home].size(); ++i)
+                rows.push_back(i == 0 ? Rectangle{rowX - 10.0f, 252.0f, 330.0f, 62.0f} : Rectangle{rowX - 10.0f, 324.0f + (i - 1) * 43.0f, 330.0f, 40.0f});
+        else if (list)
+            for (size_t i = 0; i < kItems[page].size(); ++i)
+                rows.push_back(Rectangle{rowX - 10.0f, rowY0 + i * rowH + (kItems[page][i] == Back ? 12.0f : 0.0f), rowW + 20.0f, rowH - 3.0f});
+        else if (page == Mapping)
+            for (int i = 0; i < kCtlRows; ++i)
+                rows.push_back(Rectangle{wideX, mapY0 + i * mapH, wideW, mapH - 2.0f});
+        else if (page == RestorePage)
+            for (size_t i = 0; i <= backups.size(); ++i)
+                rows.push_back(Rectangle{wideX, bakY0 + i * bakH, wideW, bakH - 3.0f});
+        else
+            rows.push_back(Rectangle{wideX, 636.0f, 150.0f, 32.0f}); // Back, on the pages to look at
+        const int count = static_cast<int>(rows.size());
+        const float valueRight = rowX + rowW - 4.0f, meterW = 190.0f, meterX = valueRight - 56.0f - meterW;
 
-        // Where each row of this page is: the main page has PLAY, two sections and a row of buttons; the other
-        // pages have their sections and a BACK button. The same rectangles serve the mouse and the drawing.
-        struct Layout
+        // ---- the mouse ----
+        const Rectangle tabs[2] = {{wideX, 96.0f, 214.0f, 44.0f}, {wideX + 226.0f, 96.0f, 110.0f, 44.0f}};
+        if (!frozen && !waiting && !selfTest)
         {
-            std::vector<Rectangle> r;
-            std::vector<std::pair<float, const char *>> heads; // section titles: y, text
-            float helpY = 0.0f;
-            int buttonRow = -1; // first item drawn side by side (main page), -1: none
-        };
-        const auto layoutFor = [&](bool ext, bool opt, int count)
-        {
-            Layout L;
-            float y = 146.0f;
-            const auto head = [&](const char *t) { L.heads.emplace_back(y, t); y += 20.0f; };
-            // More options has 13 rows: a little tighter, so its help text stays clear of the status bar
-            const float rowH = opt ? 21.5f : 25.0f, rowStep = opt ? 23.0f : 27.0f;
-            const auto row = [&]() { L.r.push_back(Rectangle{ui::kX, y, ui::kW, rowH}); y += rowStep; };
-            if (!ext && !opt)
-            {
-                L.r.push_back(Rectangle{ui::kX, 86.0f, ui::kW, 46.0f}); // PLAY
-                head("PICTURE");
-                for (int i = 0; i < 5; ++i)
-                    row();
-                head("SOUND AND FEEL");
-                for (int i = 0; i < 3; ++i)
-                    row();
-                y += 10.0f;
-                L.buttonRow = static_cast<int>(L.r.size());
-                const int n = count - L.buttonRow;
-                const float gap = 7.0f, bw = (ui::kW - gap * (n - 1)) / n;
-                for (int i = 0; i < n; ++i)
-                    L.r.push_back(Rectangle{ui::kX + i * (bw + gap), y, bw, 30.0f});
-                y += 30.0f;
-            }
-            else
-            {
-                if (ext)
+            for (int i = 0; i < count; ++i)
+                if (CheckCollisionPointRec(mouse, rows[i]))
                 {
-                    head("HI-RES AND LOOK");
-                    for (int i = 0; i < 5; ++i)
-                        row();
-                    head("TOOLS");
-                    for (int i = 0; i < count - 6; ++i)
-                        row();
+                    if (mouseMoved && !dragging)
+                    {
+                        if (selected != i)
+                            restoreArmed = -1;
+                        selected = i;
+                    }
+                    if (click)
+                    {
+                        selected = i;
+                        clicked = true;
+                        const Item it = list ? kItems[page][i] : Back;
+                        if (!list || (isAction(it) && it != OpenFolder))
+                            accept = true;
+                        else if (it == MusicVol || it == SfxVol)
+                            dragging = mouse.x >= meterX - 12.0f;
+                        else if (it == Rumble)
+                        {
+                            for (int k = 0; k < 4; ++k)
+                                if (mouse.x >= valueRight - (4 - k) * 58.0f && mouse.x < valueRight - (3 - k) * 58.0f)
+                                    s.vibration = k, save(s);
+                        }
+                        else if (it == OpenFolder && mouse.x < rowX + rowW * 0.5f)
+                            accept = true;
+                        else // the arrows beside a value: left of its middle goes back, the rest goes on
+                            change = mouse.x > rowX + rowW * 0.5f && mouse.x < valueRight - 100.0f ? -1 : 1;
+                    }
                 }
-                else
-                {
-                    head("IN THE GAME");
-                    for (int i = 0; i < 8; ++i)
-                        row();
-                    head("YOUR FILES");
-                    for (int i = 0; i < count - 9; ++i)
-                        row();
-                }
-                y += 10.0f;
-                L.r.push_back(Rectangle{ui::kX, y, ui::kW, 30.0f}); // BACK
-                y += 30.0f;
-            }
-            L.helpY = y + 14.0f;
-            return L;
-        };
-        Layout lay = layoutFor(extras, options, Count);
-
-        const Vector2 mouse{GetMousePosition().x / uiScale, GetMousePosition().y / uiScale};
-        for (int i = 0; i < Count; ++i)
-        {
-            const Rectangle &r = lay.r[i];
-            if (CheckCollisionPointRec(mouse, r))
+            if (dragging && list && (kItems[page][selected] == MusicVol || kItems[page][selected] == SfxVol))
             {
-                if (GetMouseDelta().x != 0.0f || GetMouseDelta().y != 0.0f)
-                    selected = i;
-                if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
-                {
-                    selected = i;
-                    if (isAction(items[i]) || items[i] == OpenFolder)
-                        accept = true;
-                    else
-                        change = mouse.x < r.x + r.width * 0.6f ? -1 : 1;
-                }
+                const int v = std::max(0, std::min(10, static_cast<int>(std::lround((mouse.x - meterX) / meterW * 10.0f)))) * 10;
+                int &vol = kItems[page][selected] == MusicVol ? s.musicvol : s.sfxvol;
+                if (vol != v)
+                    vol = v, save(s);
             }
+            if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+                dragging = false;
+            if ((page == Achievements || page == StatsPage) && click)
+                for (int k = 0; k < 2; ++k)
+                    if (CheckCollisionPointRec(mouse, tabs[k]))
+                        page = k == 0 ? Achievements : StatsPage;
         }
 
-        // The buttons side by side: left and right move between them; down goes back to the top, up to the
-        // row above them.
-        if (lay.buttonRow >= 0 && selected >= lay.buttonRow)
+        // ---- what was pressed ----
+        if (move != 0 && count > 1)
+        {
+            selected = (selected + move + count) % count;
+            restoreArmed = -1; // moving away cancels "press again to restore"
+        }
+        selected = std::min(selected, count - 1);
+        if (page == Mapping)
+        {
+            if (waiting)
+            {
+                // The next key or controller button pressed becomes the mapping; nothing for 5 s cancels.
+                int pressed = 0, padIn = -1;
+                while (const int k = GetKeyPressed())
+                    if (pressed == 0 && !ps2x_controls::keyReserved(k))
+                        pressed = k;
+                // raylib's button numbers, in ps2x_controls' order (A B X Y LB RB Back Start Guide LS RS, D-pad, LT RT)
+                static const int kRaylib[ps2x_controls::PadInputCount] = {
+                    GAMEPAD_BUTTON_RIGHT_FACE_DOWN, GAMEPAD_BUTTON_RIGHT_FACE_RIGHT, GAMEPAD_BUTTON_RIGHT_FACE_LEFT, GAMEPAD_BUTTON_RIGHT_FACE_UP,
+                    GAMEPAD_BUTTON_LEFT_TRIGGER_1, GAMEPAD_BUTTON_RIGHT_TRIGGER_1, GAMEPAD_BUTTON_MIDDLE_LEFT, GAMEPAD_BUTTON_MIDDLE_RIGHT,
+                    GAMEPAD_BUTTON_MIDDLE, GAMEPAD_BUTTON_LEFT_THUMB, GAMEPAD_BUTTON_RIGHT_THUMB, GAMEPAD_BUTTON_LEFT_FACE_UP,
+                    GAMEPAD_BUTTON_LEFT_FACE_RIGHT, GAMEPAD_BUTTON_LEFT_FACE_DOWN, GAMEPAD_BUTTON_LEFT_FACE_LEFT,
+                    GAMEPAD_BUTTON_LEFT_TRIGGER_2, GAMEPAD_BUTTON_RIGHT_TRIGGER_2};
+                for (int pad = 0; pad < 4 && padIn < 0; ++pad)
+                    if (IsGamepadAvailable(pad))
+                        for (int i = 0; i < ps2x_controls::PadInputCount && padIn < 0; ++i)
+                            if (IsGamepadButtonPressed(pad, kRaylib[i]))
+                                padIn = i;
+                if (t - waitStart < 0.15)
+                    pressed = 0, padIn = -1; // the press that started waiting
+                if (pressed)
+                    ps2x_controls::bindKey(ctlMap, selected, pressed);
+                if (padIn >= 0)
+                    ps2x_controls::bindPad(ctlMap, selected, padIn);
+                if (pressed || padIn >= 0 || t - waitStart > 5.0)
+                {
+                    waiting = false;
+                    ps2x_controls::save(ctlMap);
+                }
+            }
+            else if (accept && selected < ps2x_controls::ButtonCount)
+            {
+                waiting = true;
+                waitStart = t;
+                while (GetKeyPressed()) {}
+            }
+            else if (accept && selected == kCtlReset)
+            {
+                ctlMap = ps2x_controls::defaults();
+                ps2x_controls::save(ctlMap);
+            }
+            else if (clear && selected < ps2x_controls::ButtonCount)
+            {
+                ctlMap.b[selected] = ps2x_controls::Binding{};
+                ps2x_controls::save(ctlMap);
+            }
+            else if (back || (accept && selected == kCtlBack))
+                leave();
+        }
+        else if (page == Achievements || page == StatsPage)
         {
             if (change != 0)
-            {
-                selected = std::max(lay.buttonRow, std::min(Count - 1, selected + change));
-                change = 0;
-            }
-            if (move == 1)
-                selected = 0, move = 0;
-            else if (move == -1)
-                selected = lay.buttonRow - 1, move = 0;
+                page = page == Achievements ? StatsPage : Achievements;
+            if (back || accept)
+                leave();
         }
-        selected = (selected + move + Count) % Count;
-        const Item cur = items[selected];
-        if (isAction(cur))
-            change = 0;
-        else if (accept && change == 0 && cur != OpenFolder)
-            change = 1;
-        if (change != 0)
+        else if (page == RestorePage)
         {
-            switch (cur)
+            if (accept && selected < count - 1)
             {
-            case Resolution:
-            {
-                // 1x-6x, then 8x/10x/12x: more than a 4K screen can show, shrunk to fit, which smooths edges
-                static const int kScales[] = {1, 2, 3, 4, 5, 6, 8, 10, 12};
-                int at = 0;
-                for (int k = 0; k < 9; ++k)
-                    if (kScales[k] == s.scale)
-                        at = k;
-                s.scale = kScales[(at + change + 9) % 9];
-                break;
-            }
-            case Display: s.fullscreen ^= 1; break;
-            case Aspect: s.aspect = ps2x_aspect::step(s.aspect, change); break;
-            case Sharpen: s.sharp = (s.sharp + change + 5) % 5; break;
-            case Renderer: s.renderer ^= 1; break;
-            case Perf: s.perf ^= 1; break;
-            case HdTex: s.texhd ^= 1; break;
-            case HdMovies: s.moviehd ^= 1; break;
-            case Smooth: s.movie60 ^= 1; break;
-            case SfxFilter: s.sfxgauss ^= 1; break;
-            case Prompts: s.prompts = (s.prompts + change + 3) % 3; break;
-            case Unlock: s.unlock ^= 1; break;
-            case Rumble: s.vibration = std::max(0, std::min(3, s.vibration + change)); break;
-            case MusicVol: s.musicvol = std::max(0, std::min(100, s.musicvol + 10 * change)); break;
-            case SfxVol: s.sfxvol = std::max(0, std::min(100, s.sfxvol + 10 * change)); break;
-            case Fps: s.fps ^= 1; break;
-            case FocusPause: s.focuspause ^= 1; break;
-            case SkipIntro: s.skipintro ^= 1; break;
-            case KeyboardRow: s.keyboardplayer = 3 - s.keyboardplayer; break;
-            case UpdateCheckRow: s.updatecheck ^= 1; break;
-            case HideCursor: s.hidecursor ^= 1; break;
-            case AchToasts: s.achtoasts ^= 1; break;
-            case RecordingRow: s.recording ^= 1; break;
-            case OpenFolder: folderPick = (folderPick + change + 3) % 3; break;
-            case Capture: s.capture ^= 1; break;
-            default: break;
-            }
-            save(s);
-        }
-        if (accept && cur == Play && ready) start = true;
-        else if (accept && cur == Play && !selfTest && !setupBusy)
-        {
-            if (!needDisc)
-#if defined(_WIN32)
-            {
-                // the Windows package carries the game program; nothing to fetch, so only say what is wrong
-                std::lock_guard<std::mutex> g(setup.lock);
-                setup.note = "ps2EntryRunner.exe is missing";
-            }
-#else
-                startInstall(setup, "");            // disc is here, the game program is not
-#endif
-            else if (!foundDisc.empty())
-                startInstall(setup, foundDisc);
-            else
-                startChooser(setup);
-        }
-        if (accept && cur == Quit) quit = true;
-        if (accept && cur == Handheld) { applyHandheld(s); save(s); handheldDone = true; }
-        if (accept && cur == Report)
-        {
-            const std::string zip = makeProblemReport();
-            reportNote = zip.empty() ? "Could not write the zip" : "Saved " + zip;
-            if (!zip.empty() && !selfTest)
-                OpenURL("https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/issues/new/choose");
-        }
-        if (accept && cur == AchRow) { listPage = 1; loadAchievements(achWhen, achWins); back = false; }
-        if (accept && cur == StatsRow) { listPage = 3; stats = loadStats(); back = false; }
-        if (accept && cur == RestoreRow) { listPage = 2; listSelected = 0; restoreArmed = -1; restoreNote.clear(); backups = listBackups(); back = false; }
-        if (accept && cur == OpenFolder && !selfTest) openFolder(dir, kFolderSubs[folderPick]);
-        if (accept && cur == Controls) { controlsPage = true; ctlSelected = 0; ctlMap = ps2x_controls::load(); back = false; }
-        else if (accept && cur == Extras) { extras = true; selected = 0; }
-        else if (accept && cur == Options) { options = true; selected = 0; }
-        else if (extras && (back || (accept && cur == Back))) { extras = false; selected = kMainIndexOf(Extras); handheldDone = false; reportNote.clear(); }
-        else if (options && (back || (accept && cur == Back))) { options = false; selected = kMainIndexOf(Options); }
-        else if (back) quit = true;
-        items = options ? kOptionsPage : (extras ? kExtrasPage : kMainPage);
-        const int rows = options ? kOptionsCount : (extras ? kExtrasCount : kMainCount);
-        lay = layoutFor(extras, options, rows);
-
-        BeginDrawing();
-        BeginMode2D(uiCam);
-        if (hasCover)
-        {
-            // The cover fills the window: a slow camera tilt from the figure at the top down to the ring and back,
-            // with a slight push-in, embers rising from the fiery sky and a faint flicker of the light.
-            const float zoom = 1.07f + 0.02f * std::sin(t * 0.21);
-            const float sw = W * zoom, sh = cover.height * (sw / cover.width);
-            const float travel = sh - H;
-            const float phase = 0.5f - 0.5f * std::cos(t * (2.0 * PI / 56.0)); // 0 -> 1 -> 0 every 56 s, eased
-            const float oy = -(0.04f + 0.88f * phase) * travel;
-            const float ox = -(sw - W) * (0.5f + 0.25f * std::sin(t * 0.13));
-            const unsigned char lum = (unsigned char)(232 + 14 * std::sin(t * 1.7) * std::sin(t * 0.37));
-            DrawTexturePro(cover, Rectangle{0, 0, (float)cover.width, (float)cover.height}, Rectangle{ox, oy, sw, sh},
-                           Vector2{0, 0}, 0.0f, Color{lum, lum, lum, 255});
-            BeginBlendMode(BLEND_ADDITIVE);
-            for (int i = 0; i < 70; ++i)
-            {
-                const float seed = i * 12.9898f;
-                const float speed = 18.0f + 34.0f * (0.5f + 0.5f * std::sin(seed * 3.1f));
-                const float life = std::fmod((float)t * speed + i * 97.0f, (float)H + 80.0f);
-                const float ex = std::fmod(i * 137.5f, (float)W) + 26.0f * std::sin(t * 0.8 + seed) + life * 0.08f;
-                const float ey = H + 20.0f - life;
-                const float fade = std::fmin(1.0f, life / 120.0f) * (1.0f - life / (H + 80.0f));
-                const float flick = 0.6f + 0.4f * std::sin(t * 9.0 + seed * 5.0f);
-                const float r = 1.2f + 1.6f * (0.5f + 0.5f * std::sin(seed * 7.7f));
-                DrawCircleV(Vector2{ex, ey}, r * 2.6f, Color{255, 90, 20, (unsigned char)(40 * fade * flick)});
-                DrawCircleV(Vector2{ex, ey}, r, Color{255, 190, 90, (unsigned char)(210 * fade * flick)});
-            }
-            EndBlendMode();
-        }
-        else
-            background(W, H, t);
-
-        // the panel: solid, with a slanted left edge
-        {
-            const Vector2 a{562.0f, 0.0f}, b{(float)W, 0.0f}, c{(float)W, ui::kFooterY}, d{480.0f, ui::kFooterY};
-            DrawTriangle(a, d, c, ui::kPanel);
-            DrawTriangle(a, c, b, ui::kPanel);
-        }
-        ui::say(fonts.bold, kSubtitle, ui::kX, 24.0f, 11.0f, ui::kAccent, 2.2f);
-        {
-            const char *title = "DEF JAM VENDETTA REMIX";
-            float size = 30.0f;
-            while (ui::width(fonts.head, title, size, 0.6f) > ui::kW && size > 18.0f)
-                size -= 1.0f;
-            ui::say(fonts.head, title, ui::kX, 40.0f, size, ui::kInk, 0.6f);
-        }
-        if (extras || options)
-            ui::say(fonts.head, extras ? "EXTRAS" : "MORE OPTIONS", ui::kX, 92.0f, 26.0f, ui::kInk, 1.5f);
-
-        // section titles
-        for (const auto &h : lay.heads)
-            ui::say(fonts.bold, h.second, ui::kX + 3.0f, h.first + 6.0f, 10.0f, ui::kDim, 2.2f);
-
-        char value[96];
-        static const char *kLevelNames[] = {"Off", "Low", "Med", "Full"};
-        for (int i = 0; i < rows; ++i)
-        {
-            const Item item = items[i];
-            const Rectangle r = lay.r[i];
-            const bool on = i == selected;
-            const float pulse = on ? 0.5f + 0.5f * std::sin(t * 5.0) : 0.0f;
-            const bool disabled = item == Play && !ready && setupBusy;
-            const char *label = "";
-            value[0] = 0;
-            enum { Text, Meter, Toggle, Levels, Segments } kind = Text;
-            int number = 0;
-            switch (item)
-            {
-            case Play:
-                if (ready) label = "PLAY";
-                else if (setupBusy) label = "SETTING UP...";
-                else if (!needDisc) label = "GET THE GAME";
-                else if (!foundDisc.empty()) label = "USE THIS DISC";
-                else label = setup.searching ? "FINDING DISC..." : "ADD YOUR DISC";
-                break;
-            case Resolution:
-                label = "Resolution";
-                if (s.renderer == 0) std::snprintf(value, sizeof(value), "%s", scaleName(s.scale));
-                else std::snprintf(value, sizeof(value), "PS2 original (software)");
-                break;
-            case Display: label = "Display"; std::snprintf(value, sizeof(value), "%s", s.fullscreen ? "Full screen" : "Window"); break;
-            case Aspect: label = "Aspect"; std::snprintf(value, sizeof(value), "%s", ps2x_aspect::kShapes[s.aspect].name); break;
-            case Sharpen: label = "Sharpening"; kind = Levels; number = s.sharp; std::snprintf(value, sizeof(value), "%s", kSharpNames[s.sharp]); break;
-            case Renderer: label = "Renderer"; std::snprintf(value, sizeof(value), "%s", s.renderer ? "Software" : "GPU"); break;
-            case MusicVol: label = "Music and movies"; kind = Meter; number = s.musicvol; break;
-            case SfxVol: label = "Sound effects"; kind = Meter; number = s.sfxvol; break;
-            case Rumble: label = "Vibration"; kind = Segments; number = s.vibration; break;
-            case Controls: label = "Controls"; break;
-            case Options: label = "More options"; break;
-            case Extras: label = "Extras"; break;
-            case Quit: label = "Quit"; break;
-            case Back: label = "Back"; break;
-            case Fps: label = "FPS counter"; kind = Toggle; number = s.fps; break;
-            case FocusPause: label = "Pause in the background"; kind = Toggle; number = s.focuspause; break;
-            case KeyboardRow: label = "Keyboard plays"; std::snprintf(value, sizeof(value), "Player %d", s.keyboardplayer); break;
-            case SkipIntro: label = "Skip intro movies"; kind = Toggle; number = s.skipintro; break;
-            case UpdateCheckRow: label = "Check for updates"; kind = Toggle; number = s.updatecheck; break;
-            case HideCursor: label = "Hide the mouse in full screen"; kind = Toggle; number = s.hidecursor; break;
-            case AchToasts: label = "Achievement pop-ups"; kind = Toggle; number = s.achtoasts; break;
-            case RecordingRow: label = "Recording mode"; kind = Toggle; number = s.recording; break;
-            case AchRow: label = "Achievements"; break;
-            case StatsRow: label = "Stats"; break;
-            case RestoreRow: label = "Restore a backup"; break;
-            case OpenFolder: label = "Open folder"; std::snprintf(value, sizeof(value), "%s", kFolderNames[folderPick]); break;
-            case Unlock: label = "Unlock everything"; kind = Toggle; number = s.unlock; break;
-            case Perf: label = "Performance log"; kind = Toggle; number = s.perf; break;
-            case Report:
-                label = "Report a problem";
-                std::snprintf(value, sizeof(value), "%s", reportNote.empty() ? "Make zip" : (reportNote.size() > 4 && reportNote[0] == 'S' ? "Saved" : "Failed"));
-                break;
-            case Handheld:
-                label = "Handheld settings";
-                std::snprintf(value, sizeof(value), "%s", handheldDone ? "Applied" : (isSteamDeck() ? "Steam Deck: apply" : "Apply"));
-                break;
-            case HdTex:
-                label = "Hi-res images";
-                if (nTex == 0) std::snprintf(value, sizeof(value), "None installed");
-                else if (s.renderer != 0) std::snprintf(value, sizeof(value), "GPU only");
-                else if (s.texhd) std::snprintf(value, sizeof(value), "On  \xC2\xB7  %d files", nTex);
-                else std::snprintf(value, sizeof(value), "Off");
-                break;
-            case HdMovies:
-                label = "Hi-res movies";
-                if (nMovies == 0) std::snprintf(value, sizeof(value), "None installed");
-                else if (s.moviehd) std::snprintf(value, sizeof(value), "On  \xC2\xB7  %d movies", nMovies);
-                else std::snprintf(value, sizeof(value), "Off (original)");
-                break;
-            case Smooth:
-                label = "60 fps movies";
-                if (nSmooth == 0) std::snprintf(value, sizeof(value), "None made");
-                else if (!s.moviehd) std::snprintf(value, sizeof(value), "Needs hi-res movies");
-                else if (s.movie60) std::snprintf(value, sizeof(value), "On  \xC2\xB7  %d of %d", nSmooth, nMovies);
-                else std::snprintf(value, sizeof(value), "Off (30 fps)");
-                break;
-            case Prompts:
-                label = "Button letters";
-                if (s.renderer != 0) std::snprintf(value, sizeof(value), "GPU only");
-                else if (nPrompts[s.prompts] == 0) std::snprintf(value, sizeof(value), "%s (not made)", kPromptNames[s.prompts]);
-                else std::snprintf(value, sizeof(value), "%s", kPromptNames[s.prompts]);
-                break;
-            case SfxFilter:
-                label = "Sound effect filter";
-                std::snprintf(value, sizeof(value), "%s", s.sfxgauss ? "Console (softer)" : "Off (sharper)");
-                break;
-            case Capture:
-                label = "Capture game images";
-                if (s.renderer != 0) std::snprintf(value, sizeof(value), "GPU only");
-                else kind = Toggle, number = s.capture;
-                break;
-            }
-
-            if (item == Play)
-            {
-                // the big slanted bar
-                Color top = disabled || !ready ? Color{120, 92, 40, 255}
-                                               : (on ? Color{(unsigned char)(214 + 16 * pulse), (unsigned char)(28 + 10 * pulse), (unsigned char)(36 + 10 * pulse), 255}
-                                                     : Color{176, 22, 30, 255});
-                if (!ready && !disabled)
-                    top = Color{180, 120, 30, 255};
-                slab(r.x, r.y, r.width - 14.0f, r.height, 14.0f, top, top);
-                if (on)
+                if (restoreArmed == selected)
                 {
-                    DrawLineEx(Vector2{r.x + 14.0f, r.y - 3.0f}, Vector2{r.x + r.width, r.y - 3.0f}, 2.0f, Color{255, 255, 255, (unsigned char)(120 + 100 * pulse)});
-                    DrawLineEx(Vector2{r.x - 3.0f, r.y + r.height + 3.0f}, Vector2{r.x + r.width - 14.0f, r.y + r.height + 3.0f}, 2.0f, Color{255, 255, 255, (unsigned char)(120 + 100 * pulse)});
+                    restoreNote = restoreBackup(backups[selected]);
+                    restoreArmed = -1;
+                    load(s); // a restored launcher.cfg takes effect at once
+                    ctlMap = ps2x_controls::load();
+                    loadAchievements(achWhen, achWins);
+                    stats = loadStats();
+                    backups = listBackups();
+                    selected = std::min(selected, static_cast<int>(backups.size()));
                 }
-                const float size = ready ? 28.0f : 22.0f;
-                ui::say(fonts.head, label, r.x + 24.0f, r.y + (r.height - size) / 2.0f - 1.0f, size, disabled ? Color{220, 220, 220, 200} : ui::kInk, ready ? 2.5f : 1.0f);
-                const char *hint = "Enter  \xC2\xB7  A";
-                ui::say(fonts.body, hint, r.x + r.width - 28.0f - ui::width(fonts.body, hint, 11.0f), r.y + 17.0f, 11.0f, Color{255, 227, 225, 230});
-                continue;
-            }
-            const bool isButton = isAction(item);
-            if (isButton)
-            {
-                DrawRectangleRounded(r, 0.2f, 6, on ? ui::kRowSel : ui::kButton);
-                if (on)
-                    DrawRectangleRoundedLinesEx(r, 0.2f, 6, 1.6f, Color{ui::kAccent.r, ui::kAccent.g, ui::kAccent.b, (unsigned char)(190 + 65 * pulse)});
-                const bool arrow = item == Controls || item == Options || item == Extras;
-                const bool center = lay.buttonRow >= 0 && i >= lay.buttonRow;
-                std::string text = item == Back ? std::string("\xE2\x80\xB9  ") + label : std::string(label);
-                const float size = 12.5f;
-                if (center && arrow)
-                {
-                    ui::say(fonts.bold, text.c_str(), r.x + 10.0f, r.y + 8.0f, size, ui::kInk);
-                    ui::say(fonts.bold, "\xE2\x80\xBA", r.x + r.width - 14.0f, r.y + 7.0f, size + 1.0f, ui::kMuted);
-                }
-                else if (center)
-                    ui::say(fonts.bold, text.c_str(), r.x + (r.width - ui::width(fonts.bold, text.c_str(), size)) / 2.0f, r.y + 8.0f, size, ui::kInk);
                 else
                 {
-                    ui::say(fonts.bold, text.c_str(), r.x + 14.0f, r.y + 8.0f, size, ui::kInk);
-                    if (value[0])
-                        ui::say(fonts.body, value, r.x + r.width - 14.0f - ui::width(fonts.body, value, 12.0f), r.y + 8.5f, 12.0f, on ? ui::kGold : ui::kMuted);
+                    restoreArmed = selected;
+                    restoreNote.clear();
                 }
-                continue;
             }
-            if (on)
+            else if (back || accept)
+                leave();
+        }
+        else
+        {
+            const Item cur = kItems[page][selected];
+            if (isAction(cur) && cur != OpenFolder)
+                change = 0;
+            else if (accept && !clicked && change == 0 && cur != OpenFolder)
+                change = 1;
+            if (change != 0)
             {
-                DrawRectangleRounded(r, 0.22f, 6, ui::kRowSel);
-                DrawRectangleRoundedLinesEx(r, 0.22f, 6, 1.6f, Color{ui::kAccent.r, ui::kAccent.g, ui::kAccent.b, (unsigned char)(190 + 65 * pulse)});
-            }
-            ui::say(on ? fonts.bold : fonts.body, label, r.x + 12.0f, r.y + 5.5f, 13.5f, ui::kInk);
-            const float right = r.x + r.width - 12.0f, cy = r.y + r.height / 2.0f;
-            switch (kind)
-            {
-            case Meter:
-            {
-                char pct[8];
-                std::snprintf(pct, sizeof(pct), "%d%%", number);
-                const float pw = 34.0f;
-                ui::say(fonts.body, pct, right - ui::width(fonts.body, pct, 12.0f), r.y + 6.5f, 12.0f, on ? ui::kGold : ui::kMuted);
-                ui::meter(right - pw - 6.0f - 110.0f, cy - 2.5f, 110.0f, number);
-                break;
-            }
-            case Toggle:
-                ui::toggle(right - 30.0f, cy - 8.0f, number != 0);
-                break;
-            case Segments:
-                ui::segments(fonts.body, right, cy - 9.0f, kLevelNames, 4, number, 10.5f);
-                break;
-            case Levels:
-            {
-                float x = right - 4 * 18.0f;
-                for (int k = 0; k < 4; ++k)
-                    DrawRectangleRounded(Rectangle{x + k * 18.0f, cy - 3.0f, 15.0f, 6.0f}, 0.4f, 4, k < number ? ui::kAccent : ui::kTrack);
-                ui::say(fonts.body, value, x - 10.0f - ui::width(fonts.body, value, 12.0f), r.y + 6.5f, 12.0f, on ? ui::kGold : ui::kMuted);
-                break;
-            }
-            case Text:
-                if (value[0])
+                switch (cur)
                 {
-                    const float vw = ui::width(fonts.body, value, 12.5f);
-                    if (on)
-                    {
-                        ui::say(fonts.bold, "\xE2\x80\xBA", right - 6.0f, r.y + 4.5f, 14.0f, ui::kInk);
-                        ui::say(fonts.body, value, right - 16.0f - vw, r.y + 6.0f, 12.5f, ui::kGold);
-                        ui::say(fonts.bold, "\xE2\x80\xB9", right - 28.0f - vw, r.y + 4.5f, 14.0f, ui::kInk);
-                    }
-                    else
-                        ui::say(fonts.body, value, right - vw, r.y + 6.0f, 12.5f, ui::kMuted);
+                case Resolution:
+                {
+                    // 1x-6x, then 8x/10x/12x: more than a 4K screen can show, shrunk to fit, which smooths edges
+                    static const int kScales[] = {1, 2, 3, 4, 5, 6, 8, 10, 12};
+                    int at = 0;
+                    for (int k = 0; k < 9; ++k)
+                        if (kScales[k] == s.scale)
+                            at = k;
+                    s.scale = kScales[(at + change + 9) % 9];
+                    break;
                 }
-                break;
+                case Display: s.fullscreen ^= 1; break;
+                case Aspect: s.aspect = ps2x_aspect::step(s.aspect, change); break;
+                case Sharpen: s.sharp = (s.sharp + change + 5) % 5; break;
+                case Renderer: s.renderer ^= 1; break;
+                case HdTex: s.texhd ^= 1; break;
+                case HdMovies: s.moviehd ^= 1; break;
+                case Smooth: s.movie60 ^= 1; break;
+                case MusicVol: s.musicvol = std::max(0, std::min(100, s.musicvol + 10 * change)); break;
+                case SfxVol: s.sfxvol = std::max(0, std::min(100, s.sfxvol + 10 * change)); break;
+                case SfxFilter: s.sfxgauss ^= 1; break;
+                case KeyboardRow: s.keyboardplayer = 3 - s.keyboardplayer; break;
+                case Prompts: s.prompts = (s.prompts + change + 3) % 3; break;
+                case Rumble: s.vibration = std::max(0, std::min(3, s.vibration + change)); break;
+                case SkipIntro: s.skipintro ^= 1; break;
+                case FocusPause: s.focuspause ^= 1; break;
+                case HideCursor: s.hidecursor ^= 1; break;
+                case Fps: s.fps ^= 1; break;
+                case AchToasts: s.achtoasts ^= 1; break;
+                case RecordingRow: s.recording ^= 1; break;
+                case Unlock: s.unlock ^= 1; break;
+                case OpenFolder: folderPick = (folderPick + change + 3) % 3; break;
+                case UpdateCheckRow: s.updatecheck ^= 1; break;
+                case Backdrop: s.backdrop ^= 1; break;
+                case Capture: s.capture ^= 1; break;
+                case Perf: s.perf ^= 1; break;
+                default: break;
+                }
+                save(s);
+            }
+            if (accept)
+                switch (cur)
+                {
+                case Play:
+                    if (selfTest || setupBusy)
+                        break;
+                    if (ready)
+                        playAt = t;
+                    else if (!needDisc)
+#if defined(_WIN32)
+                    {
+                        // the Windows package carries the game program; nothing to fetch, so only say what is wrong
+                        std::lock_guard<std::mutex> g(setup.lock);
+                        setup.note = "ps2EntryRunner.exe is missing";
+                    }
+#else
+                        startInstall(setup, ""); // disc is here, the game program is not
+#endif
+                    else if (!foundDisc.empty())
+                        startInstall(setup, foundDisc);
+                    else
+                        startChooser(setup);
+                    break;
+                case GoPicture: open(Picture, 0); break;
+                case GoSound: open(Sound, 0); break;
+                case GoControls: open(ControlsPage, 0); break;
+                case GoGame: open(Game, 0); break;
+                case GoRecord:
+                    loadAchievements(achWhen, achWins);
+                    stats = loadStats();
+                    open(Achievements, 0);
+                    break;
+                case GoExtras: open(Extras, 0); break;
+                case Quit: quit = true; break;
+                case MapButtons: ctlMap = ps2x_controls::load(); open(Mapping, 0); break;
+                case RestoreRow: backups = listBackups(); open(RestorePage, 0); break;
+                case OpenFolder:
+                    if (!selfTest)
+                        openFolder(dir, kFolderSubs[folderPick]);
+                    break;
+                case Handheld: applyHandheld(s); save(s); handheldDone = true; break;
+                case Report:
+                {
+                    const std::string zip = makeProblemReport();
+                    reportNote = zip.empty() ? "Could not write the zip" : "Saved " + zip;
+                    if (!zip.empty() && !selfTest)
+                        OpenURL("https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/issues/new/choose");
+                    break;
+                }
+                case Back: leave(); break;
+                default: break;
+                }
+            else if (back)
+            {
+                if (page == Home)
+                    quit = true;
+                else
+                    leave();
             }
         }
-
-        // what the selected row does, or where setup stands
+        // ---- drawing ----
+        pageIn = std::min(1.0f, pageIn + dt * 5.0f);
+        const float slide = selfTest ? 0.0f : (1.0f - pageIn) * (1.0f - pageIn) * -26.0f;
+        const float playing = frozen ? static_cast<float>((t - playAt) / kPlaySeconds) : 0.0f; // 0 to 1 after Play
+        const float blaze = std::min(1.0f, playing * 1.5f), shown = frozen ? 1.0f - std::max(0.0f, playing - 0.72f) / 0.28f : 1.0f;
+        const float menu = frozen ? std::max(0.0f, 1.0f - playing * 4.0f) : 1.0f; // the menu goes, the ring stays
+        BeginDrawing();
+        BeginMode2D(uiCam);
+        const bool wide = !list;
+        const bool useCover = hasCover && s.backdrop == 1;
+        if (scene.ok && !useCover)
         {
-            std::string line1, line2;
-            Color c1 = ui::kMuted;
-            if (!ready)
+            arena::Mood m; // every page has its own light
+            if (page == Home) m = {0.85f, 1.0f, 0.85f, 1.0f, 0.80f, 0.40f};
+            else if (page == Picture) m = {0.8f, 1.15f, 0.45f, 1.0f, 0.93f, 0.62f};
+            else if (page == Sound) m = {0.5f, 0.55f, 1.35f, 0.7f, 0.93f, 0.62f};
+            else if (page == ControlsPage) m = {1.0f, 0.9f, 0.6f, 1.0f, 0.93f, 0.62f};
+            else if (page == Game) m = {0.7f, 1.0f, 1.0f, 1.0f, 0.93f, 0.62f};
+            else if (page == Extras) m = {1.7f, 0.55f, 0.45f, 0.8f, 0.93f, 0.62f};
+            else m = {0.35f, 0.3f, 0.4f, 0.5f, 0.6f, 0.4f};
+            if (!ready) // no disc yet: only moonlight; the ring's light warms up while the disc is set up
+                m.ring *= setupBusy ? 0.35f + 0.15f * (float)std::sin(t * 2.0) : 0.10f, m.red *= setupBusy ? 0.5f : 0.22f, m.house *= 1.25f;
+            if (frozen)
+                m = {0.8f, 1.35f, 1.5f, 1.3f, 0.0f, 0.3f};
+            scene.draw(W, H, m, ready || setupBusy ? unlocked() * scene.lampCount() / kAchCount : 0, blaze, shown, t, dt);
+        }
+        else
+        {
+            if (useCover)
+                coverBackdrop(cover, W, H, t);
+            else
+                plainBackdrop(W, H, t);
+            DrawRectangleGradientV(0, (int)H - 110, (int)W, 110, Color{0, 0, 0, 0}, Color{0, 0, 0, 220});
+            if (frozen)
+                DrawRectangle(0, 0, (int)W, (int)H, Color{0, 0, 0, (unsigned char)(255 * (1.0f - shown))});
+        }
+        if (list && menu > 0.0f) // a calm ground for the text
+        {
+            const int solid = page == Home ? 180 : 600, fade = page == Home ? 330 : 190;
+            const Color dark = ui::alpha(ui::kNight, (page == Home ? 0.55f : 0.72f) * menu);
+            DrawRectangle(0, 0, solid, (int)H, dark);
+            DrawRectangleGradientH(solid, 0, fade, (int)H, dark, Color{dark.r, dark.g, dark.b, 0});
+        }
+        if (wide && menu > 0.0f)
+            DrawRectangleRec(Rectangle{0.0f, 0.0f, W, H}, ui::alpha(ui::kNight, 0.84f * menu));
+
+        // the red bar glides to the chosen line
+        const auto barTo = [&](const Rectangle &r, float w)
+        {
+            const float k = slabY < 0.0f || selfTest ? 1.0f : arena::glideStep(dt, 22.0f);
+            slabY = slabY < 0.0f ? r.y : slabY + (r.y - slabY) * k;
+            slabW = k == 1.0f ? w : slabW + (w - slabW) * k;
+        };
+        const char *okKey = padLast ? "A" : "Enter", *backKey = padLast ? "B" : "Esc";
+
+        if (page == Home && menu > 0.0f)
+        {
+            // the title, sprayed on: a dark edge first, then the letters
+            const auto spray = [&](const char *word, float x, float y, float size, float turn, Color c)
             {
+                const Font &f = tag.at(size);
+                for (int i = 0; i < 12; ++i)
+                    DrawTextPro(f, word, Vector2{x + 4.0f * std::cos(i * PI / 6.0f) + 2.0f, y + 4.0f * std::sin(i * PI / 6.0f) + 3.0f}, Vector2{0, 0}, turn, size, 0.0f, ui::alpha(Color{8, 5, 6, 255}, menu));
+                DrawTextPro(f, word, Vector2{x, y}, Vector2{0, 0}, turn, size, 0.0f, ui::alpha(c, menu));
+            };
+            ui::say(head, "DEF JAM", rowX + 4.0f + slide, 46.0f, 46.0f, ui::alpha(ui::kInk, menu), 1.5f);
+            spray("VENDETTA", rowX - 6.0f + slide, 99.0f, 112.0f, -3.0f, Color{226, 28, 34, 255});
+            const float rx = rowX + 10.0f + slide;
+            ui::say(head, "REMIX", rx, 198.0f, 30.0f, ui::alpha(ui::kInk, menu), 2.0f);
+            ui::say(bold, kSubtitle, rx + ui::width(head, "REMIX", 30.0f, 2.0f) + 14.0f, 208.0f, 12.0f, ui::alpha(ui::kMuted, menu), 1.6f);
+
+            static const char *kNames[] = {"PLAY", "PICTURE", "SOUND", "CONTROLS", "GAME", "RECORD", "EXTRAS", "QUIT"};
+            std::string play = "PLAY";
+            if (!ready)
+                play = setupBusy ? "SETTING UP" : !needDisc ? "GET THE GAME" : !foundDisc.empty() ? "USE THIS DISC" : setup.searching ? "FINDING DISC" : "ADD YOUR DISC";
+            const auto name = [&](int i) { return i == 0 ? play : std::string(kNames[i]); };
+            const auto size = [&](int i) { return i == 0 ? (ready ? 60.0f : 46.0f) : 34.0f; };
+            barTo(rows[selected], ui::width(head, name(selected), size(selected), 1.0f) + 44.0f);
+            ui::slab(rowX - 18.0f + slide, slabY, slabW, rows[selected].height, ui::alpha(ui::kRed, menu * (0.92f + 0.08f * (float)std::sin(t * 4.0))));
+            for (int i = 0; i < count; ++i)
+            {
+                const float sz = size(i);
+                ui::say(head, name(i), rowX + 6.0f + slide + (i == selected ? 4.0f : 0.0f), rows[i].y + (rows[i].height - sz) / 2.0f, sz,
+                        ui::alpha(i == selected ? Color{255, 250, 240, 255} : i == 0 ? ui::kInk : ui::kMuted, menu), 1.0f);
+            }
+            static const char *kSays[] = {"In the game: F1 or L3+R3 opens the settings, F11 switches full screen, F12 saves a screenshot.",
+                                          "Resolution, screen shape, sharpening, and the hi-res pictures and movies.",
+                                          "Volume of the music and the sound effects.",
+                                          "Your keys and buttons, vibration, button letters, and who plays the keyboard.",
+                                          "Skipping the intro, pausing, the FPS counter, pop-ups and unlocking.",
+                                          "Your 24 achievements and your stats. Each achievement lights a lamp over the ring.",
+                                          "Folders, backups, problem reports, updates and tools.",
+                                          "Close the launcher. Your settings are saved."};
+            if (ready || selected != 0)
+            {
+                const std::vector<std::string> lines = ui::wrap(body, kSays[selected], 14.5f, 330.0f);
+                for (size_t i = 0; i < lines.size(); ++i)
+                    ui::say(body, lines[i], rowX + slide, 639.0f + (i - (lines.size() - 1.0f) * 0.5f) * 18.0f, 14.5f, ui::alpha(ui::kMuted, menu));
+            }
+
+            if (!ready) // the disc: what was found, how far it is, or what went wrong
+            {
+                std::string title, line1, line2;
+                Color c = ui::kInk;
                 if (setupBusy)
                 {
+                    title = "SETTING UP YOUR DISC";
                     line1 = setupNote.empty() ? "Working..." : setupNote;
-                    line2 = "Extracting your disc takes a few minutes. Details go to install.log.";
-                    c1 = ui::kInk;
+                    line2 = "This takes a few minutes. Details go to install.log.";
                 }
                 else if (setup.failed)
                 {
-                    line1 = "Setup stopped: " + setupNote;
-                    line2 = "See install.log in the game folder. Enter: try again.";
-                    c1 = Color{255, 130, 120, 255};
+                    title = "SETUP STOPPED";
+                    line1 = setupNote;
+                    line2 = std::string("See install.log in the game folder. Press ") + okKey + " to try again.";
+                    c = ui::kBad;
                 }
                 else if (!needDisc)
                 {
-                    line1 = "Your disc is ready. The game program is missing.";
+                    title = "THE GAME PROGRAM IS MISSING";
+                    line1 = setupNote.empty() ? "Your disc is ready." : setupNote;
 #if defined(_WIN32)
                     line2 = "Download the Windows package again: ps2EntryRunner.exe belongs next to DefJamLauncher.exe.";
 #else
-                    line2 = "Enter: download it (or build it if this system needs that).";
+                    line2 = std::string("Press ") + okKey + " to download it, or build it if this system needs that.";
 #endif
-                    c1 = ui::kInk;
                 }
                 else if (!foundDisc.empty())
                 {
-                    line1 = "Found: " + foundDisc;
-                    line2 = std::string("Enter: use this file.  O: choose another, or drag an ") + kDiscTypes + " file onto this window.";
-                    c1 = ui::kInk;
+                    title = "FOUND YOUR DISC";
+                    line1 = foundDisc;
+                    line2 = std::string("Press ") + okKey + " to use this file or O to pick another one, or drag an " + kDiscTypes + " file onto this window.";
                 }
                 else
                 {
-                    line1 = !setupNote.empty() ? setupNote : (setup.searching ? "Looking for your Def Jam Vendetta disc file on this computer..."
-                                                                              : "No disc file found on this computer.");
-                    line2 = std::string("Drag your ") + kDiscTypes + " file onto this window, or press Enter to choose it.";
-                    c1 = ui::kInk;
+                    title = setup.searching ? "LOOKING FOR YOUR DISC" : "NO DISC FILE FOUND";
+                    line1 = !setupNote.empty() ? setupNote : setup.searching ? "Searching this computer for your Def Jam Vendetta disc file..."
+                                                                             : "You need your own copy of the game (USA, SLUS-20639).";
+                    line2 = std::string("Drag your ") + kDiscTypes + " file onto this window, or press " + okKey + " to choose it.";
                 }
-                while (line1.size() > 24 && ui::width(fonts.body, line1.c_str(), 12.0f) > ui::kW) // keep the end: the file name
-                    line1 = "..." + line1.substr(line1.size() > 12 ? 9 : 0);
+                const Rectangle card{468.0f, 262.0f, 560.0f, 168.0f};
+                DrawRectangleRounded(card, 0.05f, 6, ui::alpha(ui::kNight, 0.90f));
+                DrawRectangleRec(Rectangle{card.x, card.y + 14.0f, 4.0f, card.height - 28.0f}, setup.failed ? ui::kBad : ui::kGold);
+                ui::say(head, title, card.x + 26.0f, card.y + 16.0f, 30.0f, ui::kInk, 0.8f);
+                const float tw = card.width - 52.0f;
+                std::vector<std::string> l1 = ui::wrap(body, line1, 15.0f, tw);
+                for (std::string &l : l1) // one long word, such as a path: keep its end, the file name
+                    while (l.size() > 12 && ui::width(body, l, 15.0f) > tw)
+                        l = "..." + l.substr(l.compare(0, 3, "...") == 0 ? 6 : 3);
+                float y = card.y + 58.0f;
+                for (size_t i = 0; i < l1.size() && i < 2; ++i, y += 21.0f)
+                    ui::say(body, l1[i], card.x + 26.0f, y, 15.0f, c);
+                y += 6.0f;
+                if (setupBusy) // a bar that runs while it works; the disc's own steps are in the line above
+                {
+                    ui::slab(card.x + 26.0f, card.y + 118.0f, tw - 6.0f, 6.0f, ui::kTrack);
+                    const float p = std::fmod((float)t * 0.35f, 1.0f), a = std::max(0.0f, p * 1.3f - 0.3f), b = std::min(1.0f, p * 1.3f);
+                    ui::slab(card.x + 26.0f + a * (tw - 6.0f), card.y + 118.0f, (b - a) * (tw - 6.0f), 6.0f, ui::kGold);
+                    y = card.y + 134.0f;
+                }
+                for (const std::string &l : ui::wrap(body, line2, 14.0f, tw))
+                {
+                    ui::say(body, l, card.x + 26.0f, y, 14.0f, ui::kGold);
+                    y += 19.0f;
+                }
+            }
+        }
+        else if (list && page != Home)
+        {
+            ui::say(head, kPageNames[page], rowX + slide, 92.0f, 62.0f, ui::kInk, 1.0f);
+            barTo(rows[selected], rowW + 24.0f);
+            const Item chosen = kItems[page][selected];
+            ui::slab(rowX - 18.0f + slide, slabY, chosen == Back ? 108.0f : slabW, rows[selected].height, ui::alpha(ui::kRed, 0.92f));
+            for (int i = 0; i < count; ++i)
+            {
+                const Item item = kItems[page][i];
+                const Rectangle &r = rows[i];
+                const bool on = i == selected;
+                enum { Text, Meter, Toggle, Levels, Segments, Arrow } kind = Text;
+                int number = 0;
+                std::string label, value;
+                const auto files = [](bool use, int n, const char *what) { return use ? (n > 0 ? "On  \xC2\xB7  " + std::to_string(n) + " " + what : std::string("On  \xC2\xB7  none made yet")) : std::string("Off"); };
+                switch (item)
+                {
+                case Resolution: label = "Resolution"; value = s.renderer == 0 ? scaleName(s.scale) : "PS2 original (software)"; break;
+                case Display: label = "Display"; value = s.fullscreen ? "Full screen" : "Window"; break;
+                case Aspect: label = "Screen shape"; value = ps2x_aspect::kShapes[s.aspect].name; break;
+                case Sharpen: label = "Sharpening"; kind = Levels; number = s.sharp; value = kSharpNames[s.sharp]; break;
+                case Renderer: label = "Renderer"; value = s.renderer ? "Software" : "GPU"; break;
+                case HdTex: label = "Hi-res images"; value = files(s.texhd, nTex, "files"); break;
+                case HdMovies: label = "Hi-res movies"; value = files(s.moviehd, nMovies, "movies"); break;
+                case Smooth: label = "60 fps movies"; value = files(s.movie60, nSmooth, "movies"); break;
+                case MusicVol: label = "Music and movies"; kind = Meter; number = s.musicvol; break;
+                case SfxVol: label = "Sound effects"; kind = Meter; number = s.sfxvol; break;
+                case SfxFilter: label = "Sound effect filter"; value = s.sfxgauss ? "Like the console" : "Standard"; break;
+                case MapButtons: label = "Keys and buttons"; kind = Arrow; value = "Change"; break;
+                case Prompts:
+                    label = "Button letters";
+                    value = kPromptNames[s.prompts];
+                    if (nPrompts[s.prompts] == 0)
+                        value += "  \xC2\xB7  made at first start";
+                    break;
+                case Rumble: label = "Vibration"; kind = Segments; number = s.vibration; break;
+                case KeyboardRow: label = "Keyboard plays"; value = s.keyboardplayer == 2 ? "Player 2" : "Player 1"; break;
+                case SkipIntro: label = "Skip intro movies"; kind = Toggle; number = s.skipintro; break;
+                case FocusPause: label = "Pause in the background"; kind = Toggle; number = s.focuspause; break;
+                case HideCursor: label = "Hide the mouse in full screen"; kind = Toggle; number = s.hidecursor; break;
+                case Fps: label = "FPS counter"; kind = Toggle; number = s.fps; break;
+                case AchToasts: label = "Achievement pop-ups"; kind = Toggle; number = s.achtoasts; break;
+                case RecordingRow: label = "Recording mode"; kind = Toggle; number = s.recording; break;
+                case Unlock: label = "Unlock everything"; kind = Toggle; number = s.unlock; break;
+                case OpenFolder: label = "Open folder"; value = kFolderNames[folderPick]; break;
+                case RestoreRow: label = "Restore a backup"; kind = Arrow; value = backups.empty() ? "None yet" : std::to_string(backups.size()) + " kept"; break;
+                case Report: label = "Report a problem"; kind = Arrow; value = reportNote.empty() ? "Makes a zip" : "Done"; break;
+                case UpdateCheckRow: label = "Check for updates"; kind = Toggle; number = s.updatecheck; break;
+                case Backdrop: label = "Backdrop"; value = s.backdrop ? "Your cover picture" : "The arena"; break;
+                case Handheld: label = "Handheld settings"; kind = Arrow; value = handheldDone ? "Applied" : isSteamDeck() ? "For this Steam Deck" : "Steam Deck"; break;
+                case Capture: label = "Capture game images"; value = s.capture ? "Next run only" : "Off"; break;
+                case Perf: label = "Speed log"; kind = Toggle; number = s.perf; break;
+                default: label = "BACK"; break;
+                }
+                if (item == Back)
+                {
+                    ui::say(head, label, rowX + 6.0f + slide, r.y + 6.0f, 26.0f, on ? Color{255, 250, 240, 255} : ui::kMuted, 0.8f);
+                    continue;
+                }
+                if (!on)
+                    DrawRectangleRec(Rectangle{rowX + slide, r.y + r.height + 1.0f, rowW, 1.0f}, Color{255, 240, 225, 26});
+                const Color ink = on ? Color{255, 250, 240, 255} : ui::kInk, soft = on ? Color{255, 236, 214, 255} : ui::kMuted;
+                ui::say(on ? bold : body, label, rowX + 6.0f + slide, r.y + 10.5f, 18.0f, ink);
+                const float right = valueRight + slide, cy = r.y + r.height / 2.0f;
+                switch (kind)
+                {
+                case Meter:
+                    ui::meter(meterX + slide, cy - 5.0f, meterW, number, on ? ui::kInk : ui::kGold);
+                    ui::sayRight(body, std::to_string(number) + "%", right, r.y + 11.5f, 16.0f, soft);
+                    break;
+                case Toggle:
+                    if (on && number) // red on the red bar would not be seen
+                        DrawRectangleRounded(Rectangle{right - 42.0f, cy - 12.0f, 44.0f, 24.0f}, 1.0f, 10, Color{90, 6, 10, 255});
+                    ui::toggle(right - 40.0f, cy - 10.0f, number != 0);
+                    ui::sayRight(body, number ? "On" : "Off", right - 52.0f, r.y + 11.5f, 16.0f, soft);
+                    break;
+                case Segments:
+                {
+                    static const char *kLevelNames[] = {"Off", "Low", "Med", "Full"};
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        const float x = right - (4 - k) * 58.0f;
+                        if (k == number)
+                            ui::slab(x, cy - 13.0f, 52.0f, 26.0f, ui::kInk);
+                        const float w = ui::width(body, kLevelNames[k], 15.0f);
+                        ui::say(body, kLevelNames[k], x + 29.0f - w / 2.0f, cy - 7.5f, 15.0f, k == number ? ui::kNight : soft);
+                    }
+                    break;
+                }
+                case Levels:
+                    for (int k = 0; k < 4; ++k)
+                        ui::slab(right - (4 - k) * 26.0f - (on ? 18.0f : 0.0f), cy - 5.0f, 21.0f, 10.0f, k < number ? (on ? ui::kInk : ui::kGold) : ui::kTrack);
+                    ui::sayRight(body, value, right - 114.0f - (on ? 18.0f : 0.0f), r.y + 11.5f, 16.0f, soft);
+                    if (on)
+                    {
+                        ui::sayRight(bold, "\xE2\x80\xBA", right, r.y + 7.0f, 22.0f, ink);
+                        ui::sayRight(bold, "\xE2\x80\xB9", right - 124.0f - ui::width(body, value, 16.0f) - 18.0f, r.y + 7.0f, 22.0f, ink);
+                    }
+                    break;
+                case Arrow:
+                    ui::sayRight(body, value, right - 16.0f, r.y + 11.5f, 16.0f, soft);
+                    ui::sayRight(bold, "\xE2\x80\xBA", right, r.y + 7.0f, 22.0f, soft);
+                    break;
+                case Text:
+                    ui::sayRight(body, value, right - (on ? 16.0f : 0.0f), r.y + 11.5f, 16.0f, soft);
+                    if (on)
+                    {
+                        ui::sayRight(bold, "\xE2\x80\xBA", right, r.y + 7.0f, 22.0f, ink);
+                        ui::sayRight(bold, "\xE2\x80\xB9", right - 26.0f - ui::width(body, value, 16.0f), r.y + 7.0f, 22.0f, ink);
+                    }
+                    break;
+                }
+            }
+            std::string help;
+            switch (chosen)
+            {
+            case Resolution: help = "How sharp the game is drawn. The top steps need a strong graphics card; on Grimeyville use \"4K + smoother edges\"."; break;
+            case Display: help = "Full screen or a window. F11 switches while you play."; break;
+            case Aspect: help = "Wider shapes show more of the arena. Pick the one that matches your screen. 4:3 is the original picture."; break;
+            case Sharpen: help = "Crisper crowd, floor and clothing textures when the game is drawn larger than the PS2 did."; break;
+            case Renderer: help = "GPU draws on your graphics card and allows the higher resolutions. Software is the fallback."; break;
+            case HdTex: help = "Sharper menu text, icons and fighter textures from textures_hd/. Off shows the original ones."; break;
+            case HdMovies: help = "Plays the re-made 2560 x 1792 movies from movies_hd/. Off plays the movies on the disc."; break;
+            case Smooth: help = "Plays the 60 fps versions where they exist. Off plays the re-made movies at 30 fps."; break;
+            case MusicVol: help = "Volume of the music and the movies. Also in the in-game settings (F1), where it changes at once."; break;
+            case SfxVol: help = "Volume of the fighting, crowd and menu sounds. Also in the in-game settings (F1)."; break;
+            case SfxFilter: help = "Blends sound effects the way the PS2's sound chip did. Music and movie sound are not affected."; break;
+            case MapButtons: help = "Choose the key and the controller button for each PS2 button."; break;
+            case Prompts: help = "Shows Xbox or Switch button letters in the game's menus instead of the PlayStation symbols."; break;
+            case Rumble: help = "How hard your controller shakes when the game would shake a DualShock 2."; break;
+            case KeyboardRow:
+                help = s.keyboardplayer == 2 ? "Player 1 uses the controller, player 2 the keyboard. Without a controller the keyboard is player 1."
+                                             : "The keyboard plays player 1, together with the first controller. Choose Player 2 to share the game with one controller.";
+                break;
+            case SkipIntro: help = "Starts at the title screen: the EA logo and the intro movie are skipped."; break;
+            case FocusPause: help = "Pauses the game and its sound while another window is in front (alt-tab), and carries on when you come back."; break;
+            case HideCursor: help = "No mouse pointer over the game in full screen. Moving the mouse shows it for 2 seconds."; break;
+            case Fps: help = "Shows frames per second in the top-left corner while you play."; break;
+            case AchToasts: help = "The gold pop-up in the game when you unlock an achievement. They are still earned when this is off."; break;
+            case RecordingRow: help = "For videos and streams: no FPS counter, pop-ups, notes or mouse over the game. Achievements still count."; break;
+            case Unlock: help = "Every fighter, stage and gallery picture is unlocked. A user record saved while this is on keeps them."; break;
+            case OpenFolder: help = "Opens the folder in your file manager. Left / right: the game folder, screenshots (F12) or your saves."; break;
+            case RestoreRow: help = "Put back an earlier copy of your saves or settings. The game keeps the last 5 of each."; break;
+            case Report:
+                help = reportNote.empty() ? "Zips the game's logs, your settings and a description of your PC (no game files), then opens the bug report page."
+                                          : reportNote + ". Attach it to your report; no game files are in it.";
+                break;
+            case UpdateCheckRow: help = "When the launcher opens, asks GitHub whether a newer version is out and offers its download page. Nothing is installed by itself."; break;
+            case Backdrop:
+                help = hasCover ? "The arena, with your cover picture as the poster beside the ring, or your cover picture over the whole window."
+                                : "Put a cover picture in launcher_art/ as cover.png or cover.jpg: it hangs beside the ring as the poster, or fills the window.";
+                break;
+            case Handheld: help = "Steam Deck and other small screens: 720p detail, full screen, 16:9, medium sharpening, Xbox button letters."; break;
+            case Capture: help = "Saves every image the game draws to textures_dump/ for upscaling. Slower. Switches itself off after one run."; break;
+            case Perf: help = "Writes speed measurements to run.log once a second."; break;
+            default: help = "Back to the main page."; break;
+            }
+            float y = 618.0f;
+            for (const std::string &l : ui::wrap(body, help, 15.0f, rowW))
+            {
+                ui::say(body, l, rowX + slide, y, 15.0f, chosen == Report && !reportNote.empty() ? ui::kGood : ui::kMuted);
+                y += 20.0f;
+            }
+        }
+        else if (page == Mapping)
+        {
+            ui::say(head, "KEYS AND BUTTONS", wideX, 48.0f, 50.0f, ui::kInk, 1.0f);
+            const float colKeys = wideX + 300.0f, colPad = wideX + 720.0f;
+            ui::say(bold, "PS2 BUTTON", wideX + 14.0f, mapY0 - 24.0f, 12.0f, ui::kDim, 1.6f);
+            ui::say(bold, "KEYBOARD", colKeys, mapY0 - 24.0f, 12.0f, ui::kDim, 1.6f);
+            ui::say(bold, "CONTROLLER", colPad, mapY0 - 24.0f, 12.0f, ui::kDim, 1.6f);
+            barTo(rows[selected], wideW);
+            ui::slab(wideX, slabY, wideW - 6.0f, mapH - 2.0f, ui::alpha(waiting ? Color{150, 90, 12, 255} : ui::kRed, 0.92f));
+            for (int i = 0; i < kCtlRows; ++i)
+            {
+                const bool on = i == selected;
+                const float y = rows[i].y + 4.5f;
+                const Color ink = on ? Color{255, 250, 240, 255} : ui::kInk, soft = on ? ink : ui::kMuted;
+                if (i >= ps2x_controls::ButtonCount)
+                {
+                    ui::say(head, i == kCtlReset ? "RESET TO DEFAULTS" : "BACK", wideX + 14.0f, y - 2.0f, 21.0f, on ? ink : ui::kMuted, 0.6f);
+                    continue;
+                }
+                const ps2x_controls::Binding &b = ctlMap.b[i];
+                ui::say(on ? bold : body, ps2x_controls::kButtonLabel[i], wideX + 14.0f, y, 16.0f, ink);
+                if (on && waiting)
+                    ui::say(bold, "Press a key or controller button...  (" + std::to_string(5 - (int)(t - waitStart)) + ")", colKeys, y, 16.0f, ink);
+                else
+                {
+                    ui::say(body, ps2x_controls::keysText(b), colKeys, y, 16.0f, soft);
+                    ui::say(body, ps2x_controls::padText(b), colPad, y, 16.0f, soft);
+                }
+            }
+            const std::string help = padLast ? "A: change, then press the new key or button. Y: clear. Saved to controls.cfg; also in the in-game settings."
+                                             : "Enter: change, then press the new key or button. Delete: clear. Saved to controls.cfg; also in the in-game settings (F1).";
+            ui::sayRight(body, help, wideX + wideW, 646.0f, 14.0f, ui::kDim);
+        }
+        else if (page == Achievements || page == StatsPage)
+        {
+            const bool ach = page == Achievements;
+            const char *kTabs[2] = {"ACHIEVEMENTS", "STATS"};
+            for (int k = 0; k < 2; ++k)
+            {
+                const bool on = (k == 0) == ach;
+                if (on)
+                    ui::slab(tabs[k].x, tabs[k].y, tabs[k].width - 10.0f, tabs[k].height, ui::kRed);
+                else if (CheckCollisionPointRec(mouse, tabs[k]) && !padLast)
+                    ui::slab(tabs[k].x, tabs[k].y, tabs[k].width - 10.0f, tabs[k].height, ui::kTrack);
+                const float w = ui::width(head, kTabs[k], 32.0f, 0.8f);
+                ui::say(head, kTabs[k], tabs[k].x + tabs[k].width / 2.0f - w / 2.0f, tabs[k].y + 5.0f, 32.0f, on ? Color{255, 250, 240, 255} : ui::kMuted, 0.8f);
+            }
+            ui::say(head, "YOUR RECORD", wideX, 40.0f, 44.0f, ui::kInk, 1.0f);
+            const int got = unlocked();
+            if (ach)
+            {
+                ui::sayRight(body, std::to_string(got) + " of " + std::to_string(kAchCount) + " unlocked, and as many lamps lit over the ring", wideX + wideW, 110.0f, 15.0f, ui::kGold);
+                // three columns of cards: a lamp that is lit once you have it, the name, what to do, and when you did
+                const int perCol = (kAchCount + 2) / 3;
+                const float colW = 354.0f, cardH = 54.0f, y0 = 154.0f;
+                for (int i = 0; i < kAchCount; ++i)
+                {
+                    const float x = wideX + (i / perCol) * (colW + 13.0f), y = y0 + (i % perCol) * (cardH + 5.0f);
+                    const bool have = achWhen[i] != 0;
+                    DrawRectangleRounded(Rectangle{x, y, colW, cardH}, 0.12f, 6, have ? Color{62, 40, 14, 235} : ui::kCard);
+                    const Vector2 lamp{x + 20.0f, y + 18.0f};
+                    if (have)
+                        DrawCircleGradient((int)lamp.x, (int)lamp.y, 15.0f, Color{255, 190, 84, 150}, Color{255, 170, 60, 0});
+                    DrawCircleV(lamp, 6.0f, have ? Color{255, 226, 160, 255} : Color{62, 52, 52, 255});
+                    ui::say(bold, kAchievements[i].name, x + 38.0f, y + 9.0f, 14.0f, have ? Color{255, 222, 150, 255} : ui::kMuted);
+                    std::string when;
+                    if (have && achWhen[i] > 1)
+                    {
+                        char buf[32];
+                        const std::time_t tt = static_cast<std::time_t>(achWhen[i]);
+                        std::strftime(buf, sizeof(buf), "%b %d %Y", std::localtime(&tt));
+                        when = buf;
+                    }
+                    else if (have)
+                        when = "Unlocked";
+                    ui::sayRight(body, when, x + colW - 12.0f, y + 10.5f, 11.5f, ui::kGold);
+                    const std::vector<std::string> what = ui::wrap(body, kAchievements[i].desc, 12.0f, colW - 48.0f);
+                    for (size_t k = 0; k < what.size() && k < 2; ++k)
+                        ui::say(body, what[k], x + 38.0f, y + (what.size() > 1 ? 24.5f + k * 13.5f : 29.0f), 12.0f, have ? ui::kInk : ui::kDim);
+                }
             }
             else
             {
-                switch (items[selected])
+                // left: the record; right: wins with each fighter
+                const int fights = stats.wins + stats.losses;
+                char timeText[32];
+                std::snprintf(timeText, sizeof(timeText), "%lldh %02lldm", stats.secs / 3600, (stats.secs / 60) % 60);
+                const std::pair<const char *, std::string> lines[] = {
+                    {"Fights won", std::to_string(stats.wins)}, {"Fights lost", std::to_string(stats.losses)},
+                    {"Win rate", std::to_string(fights ? (stats.wins * 100 + fights / 2) / fights : 0) + "%"},
+                    {"Winning streak now", std::to_string(stats.streak)}, {"Best winning streak", std::to_string(stats.best)},
+                    {"Wins by pin", std::to_string(stats.pins)}, {"Wins by knockout", std::to_string(stats.kos)},
+                    {"Wins by submission", std::to_string(stats.subs)}, {"Blazin' moves landed", std::to_string(stats.blazin)}, {"Time fought", timeText}};
+                float y = 178.0f;
+                for (const auto &l : lines)
                 {
-                case Play: line1 = "In the game: F1 or L3+R3 opens the settings, F11 switches full screen, F12 saves a screenshot."; break;
-                case Resolution: line1 = "How sharp the game is drawn. The top steps need a strong graphics card; on Grimeyville use \"4K + smoother edges\"."; break;
-                case Display: line1 = "Full screen or a window. F11 switches while you play."; break;
-                case Aspect: line1 = "Wider shapes show more of the arena. Pick the one that matches your screen. 4:3 is the original picture."; break;
-                case Sharpen: line1 = "Crisper crowd, floor and clothing textures when the game is drawn larger than the PS2 did."; break;
-                case Renderer: line1 = "GPU draws on your graphics card and allows the higher resolutions. Software is the fallback."; break;
-                case MusicVol: line1 = "Volume of the music and the movies. Also in the in-game settings (F1), where it changes at once."; break;
-                case SfxVol: line1 = "Volume of the fighting, crowd and menu sounds. Also in the in-game settings (F1)."; break;
-                case Rumble: line1 = "How hard your controller shakes when the game would shake a DualShock 2."; break;
-                case Controls: line1 = "Choose the key and the controller button for each PS2 button."; break;
-                case Options: line1 = "FPS counter, pausing in the background, the mouse, achievements, backups and the game's folders."; break;
-                case Extras: line1 = "Hi-res images and movies, button letters, unlocking, and reporting a problem."; break;
-                case Quit: line1 = "Close the launcher. Your settings are saved."; break;
-                case HdTex: line1 = "Sharper menu text, icons and fighter textures from textures_hd/. Off shows the original ones."; break;
-                case HdMovies: line1 = "Plays the re-made 2560 x 1792 movies from movies_hd/. Off plays the movies on the disc."; break;
-                case Smooth: line1 = "Plays the 60 fps versions where they exist. Off plays the re-made movies at 30 fps."; break;
-                case Prompts: line1 = "Shows Xbox or Switch button letters in the game's menus instead of the PlayStation symbols."; break;
-                case SfxFilter: line1 = "Blends sound effects the way the PS2's sound chip did. Music and movie sound are not affected."; break;
-                case Unlock: line1 = "Every fighter, stage and gallery picture is unlocked. A user record saved while this is on keeps them."; break;
-                case Capture: line1 = "Saves every image the game draws to textures_dump/ for upscaling. Slower. Switches itself off after one run."; break;
-                case Fps: line1 = "Shows frames per second in the top-left corner while you play."; break;
-                case FocusPause: line1 = "Pauses the game and its sound while another window is in front (alt-tab), and carries on when you come back."; break;
-                case KeyboardRow: line1 = s.keyboardplayer == 2 ? "Player 1 uses the controller, player 2 the keyboard. Without a controller the keyboard is player 1." : "The keyboard plays player 1, together with the first controller. Choose Player 2 to share the game with one controller."; break;
-                case SkipIntro: line1 = "Starts at the title screen: the EA logo and the intro movie are skipped."; break;
-                case HideCursor: line1 = "No mouse pointer over the game in full screen. Moving the mouse shows it for 2 seconds."; break;
-                case RecordingRow: line1 = "For videos and streams: no FPS counter, pop-ups, notes or mouse over the game. Achievements still count."; break;
-                case AchToasts: line1 = "The gold pop-up in the game when you unlock an achievement. They are still earned when this is off."; break;
-                case AchRow: line1 = "See the 24 achievements, which ones you have, when you got them, and how many fights you have won."; break;
-                case StatsRow: line1 = "Your record: wins and losses, streaks, pins and knockouts, Blazin' moves, time fought, wins per fighter."; break;
-                case RestoreRow: line1 = "Put back an earlier copy of your saves or settings. The game keeps the last 5 of each."; break;
-                case OpenFolder: line1 = "Opens the folder in your file manager. Left / right: the game folder, screenshots (F12) or your saves."; break;
-                case UpdateCheckRow: line1 = "When the launcher opens, asks GitHub whether a newer version is out and offers its download page. Nothing is installed by itself."; break;
-                case Report:
-                    line1 = reportNote.empty() ? "Zips the game's logs, your settings and a description of your PC (no game files), then opens the bug report page."
-                                               : reportNote + ". Attach it to your report; no game files are in it.";
-                    break;
-                case Handheld: line1 = "Steam Deck and other small screens: 720p detail, full screen, 16:9, medium sharpening, Xbox button letters."; break;
-                case Perf: line1 = "Writes speed measurements to run.log once a second."; break;
-                case Back: line1 = "Back to the main page (Esc or B)."; break;
-                default: break;
+                    ui::say(body, l.first, wideX + 6.0f, y + 6.0f, 17.0f, ui::kMuted);
+                    ui::sayRight(head, l.second, wideX + 440.0f, y + 1.0f, 28.0f, ui::kInk, 0.6f);
+                    DrawRectangleRec(Rectangle{wideX, y + 36.0f, 446.0f, 1.0f}, Color{255, 240, 225, 26});
+                    y += 43.0f;
+                }
+                const float fx = wideX + 520.0f;
+                ui::say(bold, "WINS WITH EACH FIGHTER", fx, 160.0f, 12.0f, ui::kDim, 1.6f);
+                if (stats.winsWith.empty())
+                    ui::say(body, "None yet. Win a fight and it shows here.", fx, 188.0f, 16.0f, ui::kMuted);
+                const int topN = std::min<int>(static_cast<int>(stats.winsWith.size()), 12), most = topN ? std::max(1, stats.winsWith[0].first) : 1;
+                for (int i = 0; i < topN; ++i)
+                {
+                    const float ry = 186.0f + i * 35.0f;
+                    const auto &w = stats.winsWith[i];
+                    ui::say(body, fighterName(w.second), fx, ry + 2.0f, 16.0f, ui::kInk);
+                    ui::slab(fx + 160.0f, ry + 4.0f, std::max(4.0f, 330.0f * w.first / most), 15.0f, i == 0 ? ui::kRed : Color{128, 40, 40, 255});
+                    ui::sayRight(bold, std::to_string(w.first), wideX + wideW, ry + 2.0f, 16.0f, ui::kInk);
                 }
             }
-            float y = lay.helpY;
-            int lines = 0;
-            for (const std::string &l : ui::wrap(fonts.body, line1, 12.0f, ui::kW))
-                if (lines++ < 3 && y < ui::kFooterY - 16.0f)
+            ui::slab(rows[0].x, rows[0].y, 84.0f, 30.0f, CheckCollisionPointRec(mouse, rows[0]) && !padLast ? ui::kRed : ui::kTrack);
+            ui::say(head, "BACK", rows[0].x + 22.0f, rows[0].y + 3.0f, 24.0f, ui::kInk, 0.6f);
+            ui::sayRight(body, "Counted from player 1's side. Fights with the health or momentum cheats on do not count.", wideX + wideW, 646.0f, 13.0f, ui::kDim);
+        }
+        else if (page == RestorePage)
+        {
+            ui::say(head, "RESTORE A BACKUP", wideX, 48.0f, 50.0f, ui::kInk, 1.0f);
+            ui::say(body, backups.empty() ? "No backups yet. The game makes one at every start when your saves or settings have changed."
+                                          : "Saves are your memory cards. Settings are launcher.cfg, controls.cfg and achievements.cfg.",
+                    wideX + 2.0f, 116.0f, 15.0f, ui::kMuted);
+            if (!restoreNote.empty())
+                ui::say(body, restoreNote, wideX + 2.0f, 140.0f, 15.0f, restoreNote.compare(0, 8, "Restored") == 0 ? ui::kGood : ui::kBad);
+            barTo(rows[selected], wideW);
+            ui::slab(wideX, slabY, selected == count - 1 ? 100.0f : wideW - 8.0f, bakH - 3.0f, ui::alpha(restoreArmed >= 0 ? Color{150, 90, 12, 255} : ui::kRed, 0.92f));
+            for (int i = 0; i < count; ++i)
+            {
+                const bool on = i == selected;
+                const Color ink = on ? Color{255, 250, 240, 255} : ui::kInk;
+                if (i == count - 1)
                 {
-                    ui::say(fonts.body, l.c_str(), ui::kX, y, 12.0f, c1);
-                    y += 16.0f;
+                    ui::say(head, "BACK", wideX + 14.0f, rows[i].y + 4.0f, 25.0f, on ? ink : ui::kMuted, 0.6f);
+                    continue;
                 }
-            for (const std::string &l : ui::wrap(fonts.body, line2, 12.0f, ui::kW))
-                if (lines++ < 4 && y < ui::kFooterY - 16.0f)
-                {
-                    ui::say(fonts.body, l.c_str(), ui::kX, y, 12.0f, ui::kWarn);
-                    y += 16.0f;
-                }
+                ui::say(on ? bold : body, backups[i].label, wideX + 14.0f, rows[i].y + 7.0f, 17.0f, ink);
+                if (on)
+                    ui::sayRight(bold, std::string(okKey) + (restoreArmed == i ? " again to restore" : ": restore"), wideX + wideW - 20.0f, rows[i].y + 7.5f, 16.0f, ink);
+            }
+            ui::sayRight(body, "What is there now is kept as a new backup first, so a restore can be undone.", wideX + wideW, 646.0f, 14.0f, ui::kDim);
         }
 
-        // a newer release: a bar over the picture; a click or U opens its page
+        // a newer release: a bar at the top; a click or U opens its page
         {
-            std::string tag, url;
+            std::string tagName, url;
             {
                 std::lock_guard<std::mutex> g(updates.lock);
-                tag = updates.tag;
+                tagName = updates.tag;
                 url = updates.url;
             }
-            if (!tag.empty() && !controlsPage)
+            if (!tagName.empty() && list && !frozen)
             {
-                const Rectangle bar{18.0f, ui::kFooterY - 48.0f, 440.0f, 34.0f};
-                const Vector2 mouse{GetMousePosition().x / uiScale, GetMousePosition().y / uiScale};
+                const Rectangle bar{W - 480.0f, 22.0f, 452.0f, 38.0f};
                 const bool hover = CheckCollisionPointRec(mouse, bar);
-                DrawRectangleRounded(bar, 0.3f, 6, hover ? Color{255, 210, 70, 255} : Color{240, 190, 50, 245});
-                const std::string line = "NEW VERSION  " + tag + "  IS OUT";
-                ui::say(fonts.bold, line.c_str(), bar.x + 14.0f, bar.y + 9.0f, 13.0f, Color{20, 20, 24, 255});
-                const char *how = "Click or press U to download";
-                ui::say(fonts.body, how, bar.x + bar.width - 14.0f - ui::width(fonts.body, how, 11.5f), bar.y + 10.5f, 11.5f, Color{40, 34, 20, 255});
-                if (!selfTest && ((hover && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) || (IsKeyPressed(KEY_U) && !waiting)))
+                ui::slab(bar.x, bar.y, bar.width - 8.0f, bar.height, hover ? Color{255, 214, 130, 255} : ui::kGold);
+                ui::say(head, "NEW VERSION " + tagName, bar.x + 22.0f, bar.y + 6.0f, 25.0f, ui::kNight, 0.5f);
+                ui::sayRight(body, "Click or press U to download", bar.x + bar.width - 24.0f, bar.y + 12.0f, 14.0f, Color{60, 34, 8, 255});
+                if (!selfTest && ((hover && click) || IsKeyPressed(KEY_U)))
                     OpenURL(url.c_str());
             }
         }
 
-        // the status bar: disc, controller, version, and the keys
-        DrawRectangle(0, (int)ui::kFooterY, W, H - (int)ui::kFooterY, ui::kFooter);
+        // the status line: disc, controller, lamps, version, and the keys
+        if (menu > 0.0f)
         {
-            const float y = ui::kFooterY + 10.0f, size = 11.5f;
-            float x = 18.0f;
-            const Color dot = ready ? ui::kGood : (setupBusy ? ui::kWarn : Color{255, 110, 100, 255});
-            DrawCircleV(Vector2{x + 4.0f, y + 7.0f}, 4.0f, dot);
-            x += 14.0f;
-            const char *disc = ready ? "Disc ready" : (setupBusy ? "Setting up" : "Disc not set up");
-            ui::say(fonts.bold, disc, x, y, size, ui::kMuted);
-            x += ui::width(fonts.bold, disc, size) + 20.0f;
+            const float y = ui::kFootY, size = 14.0f;
+            float x = rowX;
+            DrawCircleV(Vector2{x + 4.0f, y + 8.0f}, 4.5f, ui::alpha(ready ? ui::kGood : setupBusy ? ui::kWarn : ui::kBad, menu));
+            x += 16.0f;
+            const auto part = [&](const std::string &text, Color c)
+            {
+                ui::say(body, text, x, y, size, ui::alpha(c, menu));
+                x += ui::width(body, text, size) + 26.0f;
+            };
+            part(ready ? "Disc ready" : setupBusy ? "Setting up" : "Disc not set up", ui::kMuted);
             std::string pad = "No controller";
             int pads = 0;
             for (int p = 0; p < 4; ++p)
                 if (IsGamepadAvailable(p) && glfwJoystickIsGamepad(p) && ++pads == 1)
                 {
                     const char *name = glfwGetJoystickName(p);
-                    pad = std::string("Controller: ") + (name && name[0] ? name : "connected");
+                    pad = name && name[0] ? name : "Controller connected";
                 }
             if (pads > 1)
                 pad = std::to_string(pads) + " controllers";
             if (pad.size() > 44)
                 pad = pad.substr(0, 42) + "...";
-            ui::say(fonts.bold, pad.c_str(), x, y, size, ui::kMuted);
-            x += ui::width(fonts.bold, pad.c_str(), size) + 20.0f;
-            ui::say(fonts.bold, DJV_VERSION, x, y, size, ui::kDim);
+            part(pad, ui::kMuted);
+            part(std::to_string(unlocked()) + " of " + std::to_string(kAchCount) + " achievements", ui::kMuted);
+            part(DJV_VERSION, ui::kDim);
 
             struct Hint { const char *key, *what; };
-            const Hint main[] = {{"\xE2\x86\x91\xE2\x86\x93", "choose"}, {"\xE2\x86\x90\xE2\x86\x92", "change"}, {"Enter", "select"}, {"Esc", "quit"}};
-            const Hint sub[] = {{"\xE2\x86\x91\xE2\x86\x93", "choose"}, {"\xE2\x86\x90\xE2\x86\x92", "change"}, {"Enter", "select"}, {"Esc", "back"}};
-            const Hint *hints = (extras || options) ? sub : main;
-            float hx = W - 18.0f;
-            for (int k = 3; k >= 0; --k)
+            std::vector<Hint> hints;
+            if (page == Achievements || page == StatsPage)
+                hints = {{"\xE2\x86\x90\xE2\x86\x92", "switch"}, {backKey, "back"}};
+            else if (list && page != Home)
+                hints = {{"\xE2\x86\x90\xE2\x86\x92", "change"}, {backKey, "back"}};
+            else
+                hints = {{okKey, "select"}, {backKey, page == Home ? "quit" : "back"}};
+            float hx = W - 40.0f;
+            for (auto h = hints.rbegin(); h != hints.rend(); ++h)
             {
-                const float ww = ui::width(fonts.body, hints[k].what, size);
-                hx -= ww;
-                ui::say(fonts.body, hints[k].what, hx, y, size, ui::kDim);
-                hx -= 5.0f + ui::keycapWidth(fonts.bold, hints[k].key, size - 1.0f);
-                ui::keycap(fonts.bold, hints[k].key, hx, y - 3.0f, size - 1.0f);
-                hx -= 16.0f;
+                hx -= ui::width(body, h->what, size);
+                ui::say(body, h->what, hx, y, size, ui::alpha(ui::kMuted, menu));
+                hx -= 8.0f + ui::width(bold, h->key, size - 2.0f) + 12.0f;
+                if (menu > 0.5f)
+                    ui::keycap(bold, h->key, hx, y - 2.0f, size - 2.0f);
+                hx -= 22.0f;
             }
         }
         EndMode2D();
         EndDrawing();
 
+        if (playing >= 1.0f)
+            start = true;
         if (selfTest && ++frames == 5)
         {
             Image img = LoadImageFromScreen();

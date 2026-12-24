@@ -31,8 +31,9 @@ These are estimates: the game has only been measured on one PC, with an
 RTX 4090, on Linux.
 
 The launcher starts at "4K + smoother edges". On a card below an RTX 3080,
-set RES to 2K or 1080p before you play, or to 720p on the oldest cards. The
-step called just "4K" is not lighter than "4K + smoother edges".
+set Resolution (Picture page) to 2K or 1080p before you play, or to 720p on
+the oldest cards. The step called just "4K" is not lighter than
+"4K + smoother edges".
 
 
 GRAPHICS CARDS

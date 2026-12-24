@@ -77,17 +77,17 @@ Keyboard and gamepads (incl. 8BitDo) work.
 
 ### Launcher, 4K and widescreen
 
-`./DefJamLauncher` (built by `rebuild_game.sh` from `tools/launcher/launcher.cpp`; raylib, original shapes-and-text
+`./DefJamLauncher` (built by `rebuild_game.sh` from `tools/launcher/launcher.cpp`; raylib, our own
 artwork) picks resolution scale, windowed/fullscreen, aspect and renderer, remembers them in `launcher.cfg`, and
 starts the game. Defaults: GPU renderer at 10x (more than a 4K screen shows, shrunk to fit for smooth edges) and 16:9 widescreen; `run_game.sh`
 uses the same defaults. In game, F11 or a double click toggles fullscreen (`PS2X_FULLSCREEN=1` starts in it). Fullscreen is the
 window manager's real fullscreen state at the monitor's current mode (`realfullscreen_patch.py`): raylib's
 borderless-windowed mode was kept inside the work area by KDE, which left the panel visible under the game.
 
-The launcher's "Extras" page has a switch for each add-on, with the number of files found: hi-res images
+The launcher's "Picture" page has a switch for each add-on, with the number of files found: hi-res images
 (`textures_hd/`, off = `PS2X_TEX_HD=0`), hi-res movies (`movies_hd/`, off = `PS2X_MOVIE_HD=0`), 60 fps movies
 (off = `PS2X_MOVIE_60=0`, `moviehd4_patch.py`: an `.x2.` index entry is then played from the 30 fps file of the
-same name), "Capture game images" (`PS2X_TEX_DUMP=1` for the next run only; it is not stored) and the performance log.
+same name). Its "Extras" page has "Capture game images" (`PS2X_TEX_DUMP=1` for the next run only; it is not stored) and the performance log.
 
 "Sound effect filter" (`PS2X_SPU2_INTERP=gauss`, `spu2gauss_patch.py`): SPU2 voices are blended from the four
 nearest samples with the console's 512-entry weight table (psx-spx, "SPU ADPCM Pitch") instead of a straight line
@@ -131,8 +131,20 @@ panel was open and ran at 60 again afterwards with no catch-up and no audio unde
 (sharpening) shows once the game runs again.
 `PS2X_MENU_TEST=<seconds>:<keys>` opens the panel at that time and feeds keys (u d l r, a accept, b back) for checks.
 
-Box art: put your own cover as `launcher_art/cover.png` (or `.jpg`) and the launcher uses it as a slowly drifting
-full-window background with rising embers; without it the launcher keeps its plain look. The image is ignored by git.
+Box art: put your own cover as `launcher_art/cover.png` (or `.jpg`) and it hangs beside the ring as the fight poster.
+Extras, "Backdrop" shows it over the whole window instead, slowly drifting with rising embers (`backdrop=1`). The image
+is ignored by git.
+
+The arena behind the launcher (`tools/launcher/arena.h`, `tools/launcher/art/`) is our own 3D scene. `art/src/textures.py`
+draws the painted things, `art/src/arena.py` models and renders the room with Blender's Python module, once, with the
+lights in four groups (moonlight, ring, red, the 24 lamps), and `art/src/mix.py` takes the noise out and writes one JPEG
+per group. `arena.frag` adds the four together with live strengths, so each page has its own light, the room stays dark
+until the disc is set up, and everything comes on when Play is pressed. `arena.txt` says where the lamps and the poster
+are in the picture; the lamps, their beams and the dust are drawn on top. `python3 arena.py <tex> <out> 2560 0` writes only
+that file. The full render takes about 15 minutes on 4 cores. If a picture or the shader can't be loaded, the launcher
+falls back to plain stage lights. raylib is built without JPEG, so `arena.h` compiles its copy of stb_image for that
+(before, a `cover.jpg` was silently ignored).
+`./DefJamLauncher --selftest out.png <page>` draws one page and quits; the page names are in `main`.
 
 ### Da Bridge sky (VU1 pipeline timing)
 

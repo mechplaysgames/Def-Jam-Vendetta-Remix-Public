@@ -23,7 +23,7 @@ If you have two or more real controllers, please play a match and tell us:
 - What happened when you unplugged a controller and plugged it back in?
 - Your system (Linux or Windows), your graphics card and which controllers you used.
 
-Only have one controller? The keyboard can be player 2 (launcher: More options > Keyboard plays). Reports from real
+Only have one controller? The keyboard can be player 2 (launcher: Controls > Keyboard plays). Reports from real
 Windows PCs, AMD or Intel graphics cards and the Steam Deck help just as much, also when everything works.
 
 **[Tell us how it went](https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/issues/new/choose)**, and see
@@ -48,7 +48,8 @@ Windows, terminal installs and older systems are covered under [Install](#instal
 - Steam Deck aware: handheld settings are picked automatically the first time
 
 **Play your way**
-- A launcher with your own cover art, and an in-game settings panel (F1, or press both sticks in)
+- A launcher set at the ringside, with a lamp over the ring for each achievement you have and your own cover art as the
+  fight poster, and an in-game settings panel (F1, or press both sticks in)
 - One to four players, keyboard and controllers, button mapping, Xbox / Switch button prompts, and four vibration strengths
 - Separate music and sound-effect volume, skip intro movies, pause when the window loses focus, and no mouse
   pointer over the game in full screen
@@ -92,13 +93,13 @@ New test builds come out **once a week**; see the [changelog](CHANGELOG.md) for 
 | Graphics | NVIDIA GTX 950 | NVIDIA RTX 2060 | NVIDIA RTX 3080 |
 | Processor | Not known yet | Ryzen 5 5600 or Core i5-12400 | The same or faster |
 | Memory | Not known yet | 16 GB | 16 GB |
-| **RES** in the launcher | 720p | 1080p or 2K | 4K + smoother edges |
+| **Resolution** in the launcher | 720p | 1080p or 2K | 4K + smoother edges |
 
 **These are estimates.** The game has only been measured on one PC (RTX 4090, Ryzen 9 7900X, on Linux), and nobody has
 reported from a real Windows PC yet. If yours is slower or faster than this suggests, please
 [tell us](https://github.com/mechplaysgames/Def-Jam-Vendetta-Remix-Public/issues/new/choose).
 
-The launcher starts at "4K + smoother edges". On a card below the 4K column, set **RES** to 2K or 1080p before you
+The launcher starts at "4K + smoother edges". On a card below the 4K column, set **Resolution** to 2K or 1080p before you
 play. The step called just "4K" is not lighter than "4K + smoother edges".
 
 ### Graphics cards
@@ -173,6 +174,6 @@ from the game folder. Please do not attach or link game files.
 
 The source in this repository is licensed under the GNU GPL, version 3 ([LICENSE](LICENSE)), the license of
 PS2Recomp, which this project modifies. Thanks to the PS2Recomp authors, and to the Real-ESRGAN and RIFE projects
-that the optional extras use. The launcher's fonts (Anton and Fira Sans) are under the SIL Open Font License.
+that the optional extras use. The launcher's fonts (Sedgwick Ave Display, Barlow Condensed and Fira Sans) are under the SIL Open Font License.
 
 Def Jam Vendetta is © Electronic Arts / AKI Corporation. This project is not affiliated with or endorsed by them.

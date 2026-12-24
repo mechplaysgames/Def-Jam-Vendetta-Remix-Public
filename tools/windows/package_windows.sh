@@ -79,6 +79,9 @@ cp "$ROOT/tools/windows/THIRD-PARTY.txt" "$STAGE/licenses/THIRD-PARTY.txt"
 mkdir -p "$STAGE/fonts"
 cp "$ROOT"/tools/launcher/fonts/*.ttf "$STAGE/fonts/"
 cp "$ROOT"/tools/launcher/fonts/OFL-*.txt "$STAGE/licenses/"
+# its arena: our own pictures (tools/launcher/art/src makes them)
+mkdir -p "$STAGE/art"
+cp "$ROOT"/tools/launcher/art/*.{jpg,frag,txt} "$STAGE/art/"
 cp "$SRC/libchdr-LICENSE.txt" "$STAGE/licenses/libchdr-LICENSE.txt"
 FF="$W/build/ThirdParty/ffmpeg-prefix/src/ffmpeg_external"
 for f in "$FF"/LICENSE* "$FF"/COPYING* "$FF"/README*; do

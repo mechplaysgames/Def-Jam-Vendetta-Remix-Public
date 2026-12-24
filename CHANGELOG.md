@@ -3,6 +3,18 @@
 Changes that matter to someone playing or testing. Newest first. Developer detail is in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
+## v0.2.10-test, 2026-12-24
+
+- New: the launcher has a new look: an underground ring before the doors open. Every setting is still there, now on five
+  pages (Picture, Sound, Controls, Game, Extras), with your achievements and stats under Record
+- New: each achievement you have lights one of the 24 lamps over the ring, and all of them come on when you press Play
+- New: your own cover picture hangs in the arena as the fight poster, or fills the window as before (Extras, Backdrop)
+- New: the launcher works with a controller's left stick, volumes can be dragged with the mouse, and its text is sharp at
+  every window size
+- Fixed: a cover picture saved as `cover.jpg` was never shown, only `cover.png`
+- Faster: the work the PS2's vertex processor did now takes about a quarter of the time (measured in a fight at the Junkyard,
+  the busiest stage tested), so fights leave the processor more room. Nothing should look different
+
 ## v0.2.9-test, 2026-12-23
 
 - New: on Linux, AMD cards that can't run the main renderer with their normal driver now switch to one that can (zink,

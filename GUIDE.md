@@ -8,19 +8,23 @@ Commands in this guide are typed in the normal Bazzite terminal, opened in the g
 
 The first time, the launcher needs your disc. It searches the computer for the disc file and shows what it
 found; press Enter to use it, press O to choose a different file, or drag an `.iso` / `.chd` onto the window.
-Extracting takes a few minutes, and after that the first row reads PLAY.
+Extracting takes a few minutes, and after that the lights come up and the first line reads PLAY.
 
 Double-click `DefJamLauncher` in the game folder (or run `./DefJamLauncher`). Pick your settings and choose
-**PLAY**. The launcher remembers your choices.
+**PLAY**. The launcher remembers your choices. It works with the mouse, the keyboard, or a controller (D-pad or left
+stick, A to select, B to go back).
+
+The settings are on five pages: **Picture**, **Sound**, **Controls**, **Game** and **Extras**. **Record** has your
+achievements and stats; each achievement lights one of the 24 lamps over the ring. The Picture page:
 
 | Launcher row | What it does | Good value |
 |---|---|---|
-| RES | How much detail the picture is drawn with, named by the screen it fills: 2K, 4K, and two steps above 4K that smooth the edges further. | 4K + smoother edges |
-| DISPLAY | Fullscreen or a window. | Fullscreen |
-| ASPECT | 16:9 fills a widescreen TV with a wider view of the ring, and 21:9 and 32:9 do the same on an ultrawide monitor. 4:3 is the original shape. | The shape of your screen |
-| SHARPEN | Crisper crowd, floor and clothing. | Strong |
-| RENDERER | GPU is the fast, sharp one. Software is the slow reference picture. | GPU |
-| EXTRAS | The add-on switches, described below. | |
+| Resolution | How much detail the picture is drawn with, named by the screen it fills: 2K, 4K, and two steps above 4K that smooth the edges further. | 4K + smoother edges |
+| Display | Fullscreen or a window. | Fullscreen |
+| Screen shape | 16:9 fills a widescreen TV with a wider view of the ring, and 21:9 and 32:9 do the same on an ultrawide monitor. 4:3 is the original shape. | The shape of your screen |
+| Sharpening | Crisper crowd, floor and clothing. | Strong |
+| Renderer | GPU is the fast, sharp one. Software is the slow reference picture. | GPU |
+| Hi-res images, Hi-res movies, 60 fps movies | The [add-ons](#the-add-ons), once you have made them. | On |
 
 Whatever you pick, the picture is fitted to your screen, so a 4K screen always gets a 3840 x 2160 picture;
 the row sets how much detail goes into it. "2K" on a 4K screen is a 2K picture enlarged.
@@ -54,7 +58,7 @@ next free player when it presses a button by itself, so pressing Start where the
 Tag Team and Free For All take up to four players; the computer plays the fighters nobody picks. In a tag team match you
 can also share a side against the computer.
 
-**One controller and a keyboard:** set **Keyboard plays** to Player 2 under More options in the launcher. The controller
+**One controller and a keyboard:** set **Keyboard plays** to Player 2 under Controls in the launcher. The controller
 is then player 1 and the keyboard player 2. Otherwise the keyboard plays player 1, together with the first controller.
 
 All controllers use the same button mapping. If one disconnects during a fight the game pauses; press a button on it
@@ -62,7 +66,7 @@ once it is back. To swap players, unplug the controllers and press a button on p
 
 ### Changing the buttons
 
-Open **Controls** in the launcher, or in the settings panel while playing. Each PS2 button has a keyboard key
+Open **Controls**, **Keys and buttons** in the launcher, or Controls in the settings panel while playing. Each PS2 button has a keyboard key
 and a controller button. Choose a row with Cross / Enter, then press the key or controller button you want for it;
 waiting 5 seconds cancels. Triangle / Delete clears a row, and **Reset to defaults** brings back the table above.
 A key or button can only do one thing, so giving it to a new row takes it off the old one.
@@ -74,7 +78,7 @@ arrows, A / Enter and B / Backspace, so a mapping can never lock you out of it.
 ### Vibration
 
 A controller that can rumble does so when the game asks for it, each player's own. Set how strongly (Off, Low, Medium, Full) with
-**VIBRATION** in the settings panel or on the launcher's main page.
+**VIBRATION** in the settings panel or on the launcher's Controls page.
 
 ### Steam Deck
 
@@ -99,23 +103,25 @@ Two things to know:
 - The game is paused while the panel is open, and carries on where it stopped when you close it.
 - Restart and Quit lose anything you have not saved, so they ask for a second press.
 
-The launcher's main page has the same volume and vibration settings. Its **More options** page has:
+The launcher has the same volume and vibration settings on its Sound and Controls pages. It also has:
 
-- **In the game:** FPS counter, Pause in the background, Skip intro movies, **Hide the mouse in full screen** (on
+- **Game:** FPS counter, Pause in the background, Skip intro movies, **Hide the mouse in full screen** (on
   by default; moving the mouse shows it for 2 seconds), **Achievement pop-ups** (off still earns them, just
   quietly), **Recording mode** (keeps the FPS counter, pop-ups, notes and mouse pointer off the screen; also in the
-  settings panel) and Check for updates.
-- **Your files:** **Achievements** (all 24, which ones you have and when you got them, and your fights won),
-  **Stats** (wins and losses, streaks, pins, knockouts, submissions, time fought and wins with each fighter),
-  **Restore a backup** (see [Saving](#saving)) and **Open folder** (left / right picks the game folder, your
-  screenshots or your saves, Enter opens it in your file manager).
+  settings panel) and **Unlock everything**.
+- **Record:** **Achievements** (all 24, which ones you have and when you got them) and **Stats** (wins and losses,
+  streaks, pins, knockouts, submissions, time fought and wins with each fighter). Left and right switch between them.
+- **Extras:** **Restore a backup** (see [Saving](#saving)) and **Open folder** (left / right picks the game folder, your
+  screenshots or your saves, Enter opens it in your file manager), Report a problem, Check for updates, and
+  **Backdrop**: put a cover picture in `launcher_art/` as `cover.png` or `cover.jpg` and it hangs beside the ring as the
+  fight poster; Backdrop can also show it over the whole window.
 
 ### Cheats
 
 **CHEATS** in the settings panel opens a page of switches. They last until the game is closed.
 
 - **Unlock everything:** every fighter, costume, stage and gallery picture for the profile you are using. The
-  game keeps them if it saves your profile while this is on. (The launcher's Extras page has the same switch,
+  game keeps them if it saves your profile while this is on. (The launcher's Game page has the same switch,
   to have it on from the start.)
 - **Infinite health:** player 1, the fighter on the left, never runs out of health.
 - **Player 2 infinite health:** the fighter on the right never runs out either, for practising combos and
@@ -150,9 +156,9 @@ Fights with Infinite health, Player 2 infinite health or Full momentum on do not
 
 ### Updates
 
-When the launcher opens it asks GitHub whether a newer version is out. If one is, a yellow bar over the picture
+When the launcher opens it asks GitHub whether a newer version is out. If one is, a yellow bar at the top
 says so; click it or press **U** to open its download page. Nothing is downloaded or installed by itself.
-**Check for updates** on the More options page turns this off.
+**Check for updates** on the Extras page turns this off.
 
 ### Screenshots, the FPS counter and the background pause
 
@@ -165,7 +171,7 @@ says so; click it or press **U** to open its download page. Nothing is downloade
 
 ## The add-ons
 
-Each one has a switch on the launcher's Extras page, and each can be turned off without deleting anything.
+Each one has a switch on the launcher's Picture page (Button letters is on Controls), and each can be turned off without deleting anything.
 
 | Add-on | What you get | Lives in | Switch |
 |---|---|---|---|
@@ -235,7 +241,7 @@ The game saves by itself to a memory card kept in the folder `disc/mc0/`, the sa
   then, the user is gone.
 - Every time the game starts it copies `disc/mc0/` to `saves_backup/<date and time>/` (only when something has
   changed since the last copy) and keeps the last 5.
-- **To go back to one:** in the launcher, More options, **Restore a backup**. Pick a date and press Enter twice.
+- **To go back to one:** in the launcher, Extras, **Restore a backup**. Pick a date and press Enter twice.
   What is there now is first kept as a new backup, so a restore can always be undone the same way.
 - Your settings get the same: `launcher.cfg`, `controls.cfg` and `achievements.cfg` are copied to `settings_backup/<date and time>/`
   when they have changed, the last 5 kept. **Restore a backup** puts them back the same way (restoring settings
@@ -246,7 +252,7 @@ The game saves by itself to a memory card kept in the folder `disc/mc0/`, the sa
 
 | What you see | What to do |
 |---|---|
-| Slow motion or sound hiccups | Lower RES one step. The game notes each slowdown in a fight in `slowdowns.log`, with what held it up. |
+| Slow motion or sound hiccups | Lower Resolution one step. The game notes each slowdown in a fight in `slowdowns.log`, with what held it up. |
 | A movie looks wrong | Turn off 60 fps movies first, then Hi-res movies, to find which version is at fault. |
 | Text or a texture looks wrong | Turn off Hi-res images to confirm, then delete that one file from `textures_hd/`. |
 | The game closes by itself | Keep the file `crash.log` that appears in the game folder. It says what happened. |

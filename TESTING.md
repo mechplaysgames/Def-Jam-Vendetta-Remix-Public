@@ -54,12 +54,12 @@ through the Vulkan driver, and then uses it. **Nobody has tried this on a real A
 goes, the Steam Deck included.
 
 It should work with a Radeon RX Vega, RX 5000 or newer, or a Ryzen with Vega or newer graphics (an RX 400 or 500 lacks
-the feature), and Mesa 23.2 or newer. Set **RES** to 720p first, play a fight, and raise it if the fight holds 60.
+the feature), and Mesa 23.2 or newer. Set **Resolution** (Picture page) to 720p first, play a fight, and raise it if the fight holds 60.
 
 Please send us your card, the frame rate in a fight, whether anything looked wrong, and the lines starting with `[gpu]`
 from `run.log`. They say whether zink was used, or why not.
 
-If the picture is wrong, choose **Software** under RENDERER in the launcher, or start it with
+If the picture is wrong, choose **Software** under Picture, Renderer in the launcher, or start it with
 `PS2X_ZINK=0 ./DefJamLauncher` (in Steam's launch options: `PS2X_ZINK=0 %command%`) to keep the normal driver.
 
 ## Full speed: translate the graphics programs once
@@ -96,7 +96,7 @@ Run it from your normal desktop session, since it uses the graphics card. It dow
 - **Xbox and Switch button prompts:** made from the captured menu images.
 
 It is safe to stop with Ctrl+C and run again; finished work is kept. `tools/make_extras.sh movies` or
-`tools/make_extras.sh textures` runs one part. Afterwards the launcher's Extras page shows what was found, with
+`tools/make_extras.sh textures` runs one part. Afterwards the launcher's Picture page shows what was found, with
 a switch for each.
 
 ## What to test

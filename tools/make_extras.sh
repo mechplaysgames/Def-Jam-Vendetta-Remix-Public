@@ -93,4 +93,4 @@ case "$STEP" in
   all) movies; textures ;;
   *) echo "usage: tools/make_extras.sh [tools|movies|textures]"; exit 1 ;;
 esac
-say "Done. The launcher's Extras page shows what was found."
+say "Done. The launcher's Picture page shows what was found."
